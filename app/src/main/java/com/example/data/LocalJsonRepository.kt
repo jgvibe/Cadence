@@ -12,6 +12,9 @@ import com.example.model.CardStyle
 import com.example.model.Category
 import com.example.model.CategoryKind
 import com.example.model.CornerStyle
+import com.example.model.DmzIntervalUnit
+import com.example.model.DmzItem
+import com.example.model.DmzItemType
 import com.example.model.FavoriteEntry
 import com.example.model.StarterCategories
 import com.example.model.ThemeMode
@@ -19,6 +22,7 @@ import com.example.model.Transaction
 import com.example.model.TransactionType
 import com.example.widget.WidgetUpdater
 import java.io.File
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -208,6 +212,34 @@ class LocalJsonRepository(
         }
       },
     )
+    put(
+      "dmzItems",
+      JSONArray().apply {
+        data.dmzItems.forEach { item ->
+          put(
+            JSONObject().apply {
+              put("id", item.id)
+              put("type", item.type.name)
+              put("name", item.name)
+              put("provider", item.provider)
+              put("accountId", item.accountId)
+              if (item.categoryId != null) put("categoryId", item.categoryId) else put("categoryId", JSONObject.NULL)
+              put("anchorDate", item.anchorDate.toString())
+              put("nextDueDate", item.nextDueDate.toString())
+              put("intervalCount", item.intervalCount)
+              put("intervalUnit", item.intervalUnit.name)
+              put("baseAmountCents", item.baseAmountCents)
+              put("currentDueAmountCents", item.currentDueAmountCents)
+              put("stackedCount", item.stackedCount)
+              if (item.remainingCount != null) put("remainingCount", item.remainingCount) else put("remainingCount", JSONObject.NULL)
+              if (item.remainingTotalCents != null) put("remainingTotalCents", item.remainingTotalCents) else put("remainingTotalCents", JSONObject.NULL)
+              put("hasInterest", item.hasInterest)
+              if (item.aprPercent != null) put("aprPercent", item.aprPercent) else put("aprPercent", JSONObject.NULL)
+            },
+          )
+        }
+      },
+    )
   }
 
   internal fun decodeBudgetData(root: JSONObject): BudgetData {
@@ -311,13 +343,91 @@ class LocalJsonRepository(
       )
     }
 
+    val dmzItems = decodeDmzItemsLenient(root.optJSONArray("dmzItems"))
+
     return BudgetData(
       accounts = accounts,
       categories = if (categories.isEmpty()) StarterCategories.defaults() else categories,
       transactions = transactions,
       settings = settings,
       favorites = favorites.sortedBy { it.sortOrder },
+      dmzItems = dmzItems,
     )
+  }
+
+  private fun decodeDmzItemsLenient(array: JSONArray?): List<DmzItem> {
+    if (array == null) return emptyList()
+    val items = mutableListOf<DmzItem>()
+    for (i in 0 until array.length()) {
+      val obj = array.optJSONObject(i) ?: continue
+      val id = obj.optString("id", "").trim()
+      val name = obj.optString("name", "").trim()
+      val accountId = obj.optString("accountId", "").trim()
+      if (id.isEmpty() || name.isEmpty() || accountId.isEmpty()) continue
+
+      val type = runCatching { DmzItemType.valueOf(obj.getString("type")) }
+        .getOrDefault(DmzItemType.BILL)
+      val provider = obj.optString("provider", "").trim().ifEmpty {
+        if (type == DmzItemType.BILL) "Bill" else "BNPL"
+      }
+      val categoryId = if (obj.isNull("categoryId")) null else obj.optString("categoryId").takeIf { it.isNotBlank() }
+      val nextDueDate = runCatching { LocalDate.parse(obj.getString("nextDueDate")) }.getOrNull() ?: continue
+      val anchorDate = runCatching { LocalDate.parse(obj.optString("anchorDate", "")) }.getOrNull() ?: nextDueDate
+      val intervalCount = obj.optInt("intervalCount", 1).coerceAtLeast(1)
+      val intervalUnit = runCatching { DmzIntervalUnit.valueOf(obj.getString("intervalUnit")) }
+        .getOrDefault(DmzIntervalUnit.MONTHS)
+      val baseAmountCents = obj.optLong("baseAmountCents", 0L)
+      if (baseAmountCents <= 0L) continue
+      val currentDueAmountCents = obj.optLong("currentDueAmountCents", baseAmountCents).coerceAtLeast(1L)
+      val stackedCount = obj.optInt("stackedCount", 1).coerceAtLeast(1)
+      val remainingCount = if (type == DmzItemType.BNPL) {
+        if (obj.has("remainingCount") && !obj.isNull("remainingCount")) {
+          obj.optInt("remainingCount", 1).coerceAtLeast(1)
+        } else {
+          1
+        }
+      } else {
+        null
+      }
+      val remainingTotalCents = if (type == DmzItemType.BNPL) {
+        if (obj.has("remainingTotalCents") && !obj.isNull("remainingTotalCents")) {
+          obj.optLong("remainingTotalCents", currentDueAmountCents).coerceAtLeast(1L)
+        } else {
+          (baseAmountCents * (remainingCount ?: 1).toLong()).coerceAtLeast(currentDueAmountCents)
+        }
+      } else {
+        null
+      }
+      val hasInterest = obj.optBoolean("hasInterest", false)
+      val aprPercent = if (hasInterest && obj.has("aprPercent") && !obj.isNull("aprPercent")) {
+        runCatching { obj.getDouble("aprPercent") }.getOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+      } else {
+        null
+      }
+
+      items.add(
+        DmzItem(
+          id = id,
+          type = type,
+          name = name,
+          provider = provider,
+          accountId = accountId,
+          categoryId = categoryId,
+          anchorDate = anchorDate,
+          nextDueDate = nextDueDate,
+          intervalCount = intervalCount,
+          intervalUnit = intervalUnit,
+          baseAmountCents = baseAmountCents,
+          currentDueAmountCents = currentDueAmountCents,
+          stackedCount = stackedCount,
+          remainingCount = remainingCount,
+          remainingTotalCents = remainingTotalCents,
+          hasInterest = hasInterest,
+          aprPercent = aprPercent,
+        ),
+      )
+    }
+    return items
   }
 
   fun exportJsonString(data: BudgetData): String = encodeBudgetData(data).toString(2)
@@ -570,6 +680,108 @@ class LocalJsonRepository(
       }
     }
 
+    // Optional dmzItems section (legacy backups omitting "dmzItems" load cleanly as empty list)
+    val dmzItems = mutableListOf<DmzItem>()
+    if (root.has("dmzItems") && !root.isNull("dmzItems")) {
+      val dmzArray = root.optJSONArray("dmzItems")
+        ?: return BackupValidationResult.Invalid("Invalid DMZ items list.")
+      val dmzIds = mutableSetOf<String>()
+      for (i in 0 until dmzArray.length()) {
+        val obj = dmzArray.optJSONObject(i)
+          ?: return BackupValidationResult.Invalid("Invalid DMZ item at index $i.")
+        val id = obj.optString("id", "").trim()
+        if (id.isEmpty() || !dmzIds.add(id)) {
+          return BackupValidationResult.Invalid("Invalid or duplicate DMZ item id at index $i.")
+        }
+        val name = obj.optString("name", "").trim()
+        if (name.isEmpty()) {
+          return BackupValidationResult.Invalid("DMZ item '$id' is missing a name.")
+        }
+        val type = try {
+          DmzItemType.valueOf(obj.getString("type"))
+        } catch (_: Exception) {
+          return BackupValidationResult.Invalid("Invalid type for DMZ item '$name'.")
+        }
+        val provider = obj.optString("provider", "").trim().ifEmpty {
+          if (type == DmzItemType.BILL) "Bill" else "BNPL"
+        }
+        val accountId = obj.optString("accountId", "").trim()
+        if (accountId !in accountIds) {
+          return BackupValidationResult.Invalid("DMZ item '$name' references unknown account '$accountId'.")
+        }
+        val categoryId = if (obj.isNull("categoryId")) null else obj.optString("categoryId").takeIf { it.isNotBlank() }
+        if (categoryId != null && categoryId !in categoryIds) {
+          return BackupValidationResult.Invalid("DMZ item '$name' references unknown category '$categoryId'.")
+        }
+        val nextDueDate = runCatching { LocalDate.parse(obj.getString("nextDueDate")) }.getOrNull()
+          ?: return BackupValidationResult.Invalid("Invalid nextDueDate for DMZ item '$name'.")
+        val anchorDate = runCatching { LocalDate.parse(obj.optString("anchorDate", "")) }.getOrNull() ?: nextDueDate
+        val intervalCount = obj.optInt("intervalCount", 1)
+        if (intervalCount < 1) {
+          return BackupValidationResult.Invalid("Invalid intervalCount for DMZ item '$name'.")
+        }
+        val intervalUnit = try {
+          DmzIntervalUnit.valueOf(obj.getString("intervalUnit"))
+        } catch (_: Exception) {
+          return BackupValidationResult.Invalid("Invalid intervalUnit for DMZ item '$name'.")
+        }
+        val baseAmountCents = readStrictLong(obj, "baseAmountCents")
+          ?: return BackupValidationResult.Invalid("Invalid baseAmountCents for DMZ item '$name'.")
+        if (baseAmountCents <= 0L) {
+          return BackupValidationResult.Invalid("DMZ item '$name' must have a positive base amount.")
+        }
+        val currentDueAmountCents = readStrictLong(obj, "currentDueAmountCents")
+          ?: return BackupValidationResult.Invalid("Invalid currentDueAmountCents for DMZ item '$name'.")
+        if (currentDueAmountCents <= 0L) {
+          return BackupValidationResult.Invalid("DMZ item '$name' must have a positive due amount.")
+        }
+        val stackedCount = obj.optInt("stackedCount", 1).coerceAtLeast(1)
+        val remainingCount = if (type == DmzItemType.BNPL) {
+          val rc = obj.optInt("remainingCount", -1)
+          if (rc < 1) return BackupValidationResult.Invalid("BNPL item '$name' must have remainingCount >= 1.")
+          rc
+        } else {
+          null
+        }
+        val remainingTotalCents = if (type == DmzItemType.BNPL) {
+          val rt = readStrictLong(obj, "remainingTotalCents")
+            ?: return BackupValidationResult.Invalid("BNPL item '$name' is missing remainingTotalCents.")
+          if (rt <= 0L) return BackupValidationResult.Invalid("BNPL item '$name' must have positive remainingTotalCents.")
+          rt
+        } else {
+          null
+        }
+        val hasInterest = obj.optBoolean("hasInterest", false)
+        val aprPercent = if (hasInterest && obj.has("aprPercent") && !obj.isNull("aprPercent")) {
+          runCatching { obj.getDouble("aprPercent") }.getOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+            ?: return BackupValidationResult.Invalid("Invalid aprPercent for DMZ item '$name'.")
+        } else {
+          null
+        }
+        dmzItems.add(
+          DmzItem(
+            id = id,
+            type = type,
+            name = name,
+            provider = provider,
+            accountId = accountId,
+            categoryId = categoryId,
+            anchorDate = anchorDate,
+            nextDueDate = nextDueDate,
+            intervalCount = intervalCount,
+            intervalUnit = intervalUnit,
+            baseAmountCents = baseAmountCents,
+            currentDueAmountCents = currentDueAmountCents,
+            stackedCount = stackedCount,
+            remainingCount = remainingCount,
+            remainingTotalCents = remainingTotalCents,
+            hasInterest = hasInterest,
+            aprPercent = aprPercent,
+          ),
+        )
+      }
+    }
+
     return BackupValidationResult.Valid(
       BudgetData(
         accounts = accounts,
@@ -586,6 +798,7 @@ class LocalJsonRepository(
           amountFontStyle = amountFontStyle,
         ),
         favorites = favorites.sortedBy { it.sortOrder },
+        dmzItems = dmzItems,
       ),
     )
   }

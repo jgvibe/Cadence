@@ -51,10 +51,11 @@ class NavigationStateTest {
   }
 
   @Test
-  fun mainTab_hasExactlyTwoPagerPagesWithHomeFirstAndHistorySecond() {
-    assertEquals(listOf(MainTab.HOME, MainTab.HISTORY), MainTab.entries)
-    assertEquals(0, MainTab.HOME.ordinal)
-    assertEquals(1, MainTab.HISTORY.ordinal)
+  fun mainTab_hasThreePagerPagesWithDmzLeftHomeCenterDefaultAndHistoryRight() {
+    assertEquals(listOf(MainTab.DMZ, MainTab.HOME, MainTab.HISTORY), MainTab.entries)
+    assertEquals(0, MainTab.DMZ.ordinal)
+    assertEquals(1, MainTab.HOME.ordinal)
+    assertEquals(2, MainTab.HISTORY.ordinal)
   }
 
   @Test

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Settings
@@ -130,6 +131,8 @@ fun HomeScreen(
   onUndoTransaction: (String) -> Unit,
   onDismissFeedbackDialog: () -> Unit,
   onOpenSettings: () -> Unit,
+  onOpenRecurringWizard: () -> Unit = {},
+  onNavigateToDmz: () -> Unit = {},
   onConsumeOpenFavoritesRequest: () -> Unit = {},
   onSheetOpenChange: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier,
@@ -295,11 +298,44 @@ fun HomeScreen(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Permanently centered Favorites pill
-        Box(
+        // Compact action pill strip: conditional "(!)" DMZ alert pill + Favorites + EventRepeat trigger
+        Row(
           modifier = Modifier.heightIn(min = 48.dp),
-          contentAlignment = Alignment.Center,
+          horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+          verticalAlignment = Alignment.CenterVertically,
         ) {
+          if (state.hasDmzDueOrOverdue) {
+            val dmzAlertCd = stringResource(R.string.cd_dmz_alert_pill)
+            Surface(
+              shape = tokens.chipShape,
+              color = tokens.statusRedBg,
+              border = BorderStroke(1.dp, tokens.statusRed),
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(tokens.chipShape)
+                .semantics(mergeDescendants = true) {
+                  contentDescription = dmzAlertCd
+                  role = Role.Button
+                }
+                .clickable {
+                  haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onNavigateToDmz()
+                }
+                .testTag("dmz_due_alert_pill"),
+            ) {
+              Text(
+                text = stringResource(R.string.dmz_alert_pill),
+                style = MaterialTheme.typography.labelSmall.copy(
+                  color = tokens.statusRedOnBg,
+                  fontWeight = FontWeight.ExtraBold,
+                ),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              )
+            }
+          }
+
           Surface(
             shape = tokens.chipShape,
             color = if (showFavoritesSheet) cs.primaryContainer else cs.surfaceContainer,
@@ -332,6 +368,37 @@ fun HomeScreen(
                 ),
                 maxLines = 1,
                 softWrap = false,
+              )
+            }
+          }
+
+          val wizardCd = stringResource(R.string.cd_open_recurring_wizard)
+          Surface(
+            shape = tokens.chipShape,
+            color = cs.surfaceContainer,
+            border = tokens.chipBorder(selected = false),
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .clip(tokens.chipShape)
+              .semantics(mergeDescendants = true) {
+                contentDescription = wizardCd
+                role = Role.Button
+              }
+              .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onOpenRecurringWizard()
+              }
+              .testTag("numpad_recurring_wizard_button"),
+          ) {
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.EventRepeat,
+                contentDescription = null,
+                tint = cs.primary,
+                modifier = Modifier.size(17.dp),
               )
             }
           }

@@ -13,6 +13,8 @@ import com.example.domain.BudgetEntryRules
 import com.example.domain.BudgetMathCalculator
 import com.example.domain.CategoryMutationResult
 import com.example.domain.DateRangePreset
+import com.example.domain.DmzEngine
+import com.example.domain.DmzPaymentResult
 import com.example.domain.EntryWarning
 import com.example.domain.FavoriteMutationResult
 import com.example.domain.FavoritesManager
@@ -33,6 +35,8 @@ import com.example.model.BudgetData
 import com.example.model.CardStyle
 import com.example.model.Category
 import com.example.model.CornerStyle
+import com.example.model.DmzItem
+import com.example.model.DmzItemType
 import com.example.model.FavoriteEntry
 import com.example.model.NeedsBudgetSummary
 import com.example.model.ThemeMode
@@ -40,6 +44,7 @@ import com.example.model.Transaction
 import com.example.model.TransactionType
 import com.example.model.WantsBudgetStatus
 import com.example.model.WantsBudgetSummary
+import com.example.ui.dmz.RecurringWizardSubmission
 import com.example.ui.theme.CadenceAppearance
 import com.example.util.CurrencyFormatter
 import com.example.widget.WidgetLaunchAction
@@ -57,6 +62,7 @@ import kotlinx.coroutines.launch
 const val COMBINED_PILL_ID = "__COMBINED__"
 
 enum class MainTab {
+  DMZ,
   HOME,
   HISTORY,
 }
@@ -206,6 +212,12 @@ sealed interface BudgetUiState {
       0L, 0L, 0, 0, 0L, 0L, 0L, 0L, WantsBudgetStatus.GREEN, 0L, 1, "", 20,
     ),
     val openFavoritesRequestId: Long = 0L,
+    // The DMZ quarantined recurring & BNPL state
+    val isRecurringWizardOpen: Boolean = false,
+    val dmzSortedItems: List<DmzItem> = emptyList(),
+    val dmzDueThisMonthCents: Long = 0L,
+    val dmzTotalBnplRemainingCents: Long = 0L,
+    val hasDmzDueOrOverdue: Boolean = false,
   ) : BudgetUiState {
     val isCombinedSelected: Boolean
       get() = selectedPillId == COMBINED_PILL_ID
@@ -345,8 +357,19 @@ class BudgetViewModel(
   }
 
   fun checkMonthRolloverOnForeground() {
+    val today = LocalDate.now()
     _uiState.update { state ->
-      if (state is BudgetUiState.Main) maybeAttachRolloverDialog(state) else state
+      if (state is BudgetUiState.Main) {
+        val refreshedDmz = state.copy(
+          dmzSortedItems = DmzEngine.sortItems(state.data.dmzItems, today),
+          dmzDueThisMonthCents = DmzEngine.calculateDueThisMonthCents(state.data.dmzItems, today),
+          dmzTotalBnplRemainingCents = DmzEngine.calculateTotalBnplRemainingCents(state.data.dmzItems),
+          hasDmzDueOrOverdue = DmzEngine.hasDueTodayOrOverdue(state.data.dmzItems, today),
+        )
+        maybeAttachRolloverDialog(refreshedDmz)
+      } else {
+        state
+      }
     }
     runCatching { WidgetUpdater.refresh(getApplication()) }
   }
@@ -501,6 +524,7 @@ class BudgetViewModel(
     overrideBackupError: String? = previous?.backupErrorMessage,
     overrideTransactionType: TransactionType? = null,
     overrideIsSettingsOpen: Boolean = previous?.isSettingsOpen ?: false,
+    overrideIsRecurringWizardOpen: Boolean = previous?.isRecurringWizardOpen ?: false,
   ): BudgetUiState.Main {
     val today = LocalDate.now()
     val activeMonthKey = data.settings.activeMonthKey
@@ -564,6 +588,10 @@ class BudgetViewModel(
     val summary = HistoryEngine.summarizeFiltered(filtered = filtered, data = data)
     val dayGroups = HistoryEngine.groupByDate(filtered = filtered)
     val snapshot = BudgetMathCalculator.buildBriefSnapshot(data = data, today = today)
+    val dmzSorted = DmzEngine.sortItems(data.dmzItems, today)
+    val dmzDueThisMonth = DmzEngine.calculateDueThisMonthCents(data.dmzItems, today)
+    val dmzBnplRemaining = DmzEngine.calculateTotalBnplRemainingCents(data.dmzItems)
+    val hasDmzAlert = DmzEngine.hasDueTodayOrOverdue(data.dmzItems, today)
 
     return BudgetUiState.Main(
       data = data,
@@ -599,6 +627,11 @@ class BudgetViewModel(
       backupErrorMessage = overrideBackupError,
       briefSnapshot = snapshot,
       openFavoritesRequestId = previous?.openFavoritesRequestId ?: 0L,
+      isRecurringWizardOpen = overrideIsRecurringWizardOpen,
+      dmzSortedItems = dmzSorted,
+      dmzDueThisMonthCents = dmzDueThisMonth,
+      dmzTotalBnplRemainingCents = dmzBnplRemaining,
+      hasDmzDueOrOverdue = hasDmzAlert,
     )
   }
 
@@ -1984,6 +2017,314 @@ class BudgetViewModel(
     viewModelScope.launch {
       repository.save(updatedData)
     }
+  }
+
+  // --- The DMZ (Quarantined Recurring & BNPL) Actions ---
+
+  fun openRecurringWizard() {
+    _uiState.update { state ->
+      if (state is BudgetUiState.Main) state.copy(isRecurringWizardOpen = true) else state
+    }
+  }
+
+  fun closeRecurringWizard() {
+    // Canceling strictly preserves Numpad state
+    _uiState.update { state ->
+      if (state is BudgetUiState.Main) state.copy(isRecurringWizardOpen = false) else state
+    }
+  }
+
+  fun saveRecurringWizard(submission: RecurringWizardSubmission) {
+    val current = _uiState.value as? BudgetUiState.Main ?: return
+    val today = LocalDate.now()
+
+    if (submission.type == DmzItemType.BILL) {
+      val newBill = DmzEngine.createBillItem(
+        name = submission.name,
+        provider = submission.provider,
+        accountId = submission.accountId,
+        categoryId = submission.categoryId,
+        perBillAmountCents = submission.amountCents,
+        firstDueDate = submission.firstDueDate,
+        intervalCount = submission.intervalCount,
+        intervalUnit = submission.intervalUnit,
+      )
+      val updatedData = current.data.copy(dmzItems = current.data.dmzItems + newBill)
+      cachedData = updatedData
+      _uiState.value = buildMainState(
+        data = updatedData,
+        selectedTab = current.selectedTab,
+        previous = current,
+        overrideRawExpression = "",
+        overrideIsAmountPrefilled = true,
+        overrideNoteText = "",
+        overrideSelectedDate = today,
+        overrideIsRecurringWizardOpen = false,
+        overrideSnackbarEvent = EntrySnackbarEvent.Info(
+          id = ++snackbarCounter,
+          message = "Saved ${newBill.name} to The DMZ",
+        ),
+      )
+      viewModelScope.launch { repository.save(updatedData) }
+      return
+    }
+
+    // BNPL
+    val plan = DmzEngine.planBnplCreation(
+      name = submission.name,
+      provider = submission.provider,
+      accountId = submission.accountId,
+      categoryId = submission.categoryId,
+      fullTotalCents = submission.amountCents,
+      paymentCount = submission.paymentCount,
+      firstDueDate = submission.firstDueDate,
+      intervalCount = submission.intervalCount,
+      intervalUnit = submission.intervalUnit,
+      hasInterest = submission.hasInterest,
+      aprPercent = submission.aprPercent,
+      payFirstNow = submission.payFirstNow,
+    )
+
+    val firstPayment = plan.firstPaymentCents
+    if (firstPayment != null) {
+      val timestamp = BudgetEntryRules.timestampForDate(selectedDate = today, today = today)
+      val note = "${submission.provider} - ${submission.name} (1/${submission.paymentCount})"
+      val txResult = BudgetEntryRules.applyTransaction(
+        data = current.data,
+        type = TransactionType.EXPENSE,
+        amountCents = firstPayment,
+        accountId = submission.accountId,
+        toAccountId = null,
+        categoryId = submission.categoryId,
+        timestampEpochMillis = timestamp,
+        note = note,
+        today = today,
+      )
+      when (txResult) {
+        is SaveTransactionResult.OverdraftBlocked -> {
+          _uiState.value = current.copy(
+            feedbackDialog = EntryFeedbackDialog.OverdraftBlocked(
+              accountName = txResult.accountName,
+              availableBalanceCents = txResult.availableBalanceCents,
+            ),
+          )
+          return
+        }
+        is SaveTransactionResult.InvalidAmount, is SaveTransactionResult.InvalidTransferAccounts -> {
+          _uiState.value = current.copy(
+            feedbackDialog = EntryFeedbackDialog.EditBlocked("Could not log Payment #1."),
+          )
+          return
+        }
+        is SaveTransactionResult.Success -> {
+          val updatedDmz = if (plan.quarantinedItem != null) {
+            txResult.updatedData.dmzItems + plan.quarantinedItem
+          } else {
+            txResult.updatedData.dmzItems
+          }
+          val updatedData = txResult.updatedData.copy(dmzItems = updatedDmz)
+          val warning = txResult.warning
+          val dialog = if (warning is EntryWarning.WantsKeepDipped) {
+            EntryFeedbackDialog.WantsKeepDipped(
+              accountName = warning.accountName,
+              dippedAmountCents = warning.dippedAmountCents,
+              keepTargetCents = warning.keepTargetCents,
+              newBalanceCents = warning.newBalanceCents,
+            )
+          } else {
+            null
+          }
+          val snackbar = when (warning) {
+            is EntryWarning.WantsPaceOver -> EntrySnackbarEvent.WantsPaceOver(
+              id = ++snackbarCounter,
+              overAmountCents = warning.overAmountCents,
+            )
+            is EntryWarning.None -> EntrySnackbarEvent.Info(
+              id = ++snackbarCounter,
+              message = if (plan.quarantinedItem != null) {
+                "Logged #1 (${CurrencyFormatter.formatCad(firstPayment)}) · ${plan.quarantinedItem.remainingCount} quarantined"
+              } else {
+                "Logged ${submission.name} (${CurrencyFormatter.formatCad(firstPayment)})"
+              },
+            )
+            is EntryWarning.WantsKeepDipped -> null
+          }
+
+          cachedData = updatedData
+          _uiState.value = buildMainState(
+            data = updatedData,
+            selectedTab = current.selectedTab,
+            previous = current,
+            overrideRawExpression = "",
+            overrideIsAmountPrefilled = true,
+            overrideNoteText = "",
+            overrideSelectedDate = today,
+            overrideIsRecurringWizardOpen = false,
+            overrideFeedbackDialog = dialog,
+            overrideSnackbarEvent = snackbar,
+          )
+          viewModelScope.launch { repository.save(updatedData) }
+          return
+        }
+      }
+    }
+
+    // Straight quarantine (no History write)
+    val newItem = plan.quarantinedItem ?: return
+    val updatedData = current.data.copy(dmzItems = current.data.dmzItems + newItem)
+    cachedData = updatedData
+    _uiState.value = buildMainState(
+      data = updatedData,
+      selectedTab = current.selectedTab,
+      previous = current,
+      overrideRawExpression = "",
+      overrideIsAmountPrefilled = true,
+      overrideNoteText = "",
+      overrideSelectedDate = today,
+      overrideIsRecurringWizardOpen = false,
+      overrideSnackbarEvent = EntrySnackbarEvent.Info(
+        id = ++snackbarCounter,
+        message = "Saved ${newItem.name} to The DMZ",
+      ),
+    )
+    viewModelScope.launch { repository.save(updatedData) }
+  }
+
+  fun payAndLogDmzItem(itemId: String, paidAmountCents: Long): Boolean {
+    val current = _uiState.value as? BudgetUiState.Main ?: return false
+    val item = current.data.dmzItems.firstOrNull { it.id == itemId } ?: return false
+
+    val paymentResult = DmzEngine.applyPayment(item, paidAmountCents)
+    if (paymentResult is DmzPaymentResult.InvalidAmount) return false
+
+    val resolvedAccountId = item.accountId.takeIf { id -> current.data.accounts.any { it.id == id } }
+      ?: current.data.accounts.firstOrNull()?.id
+      ?: return false
+    val resolvedCategoryId = item.categoryId?.takeIf { id -> current.data.categories.any { it.id == id } }
+
+    val today = LocalDate.now()
+    val timestamp = BudgetEntryRules.timestampForDate(selectedDate = today, today = today)
+    val note = "${item.provider} - ${item.name}"
+
+    val txResult = BudgetEntryRules.applyTransaction(
+      data = current.data,
+      type = TransactionType.EXPENSE,
+      amountCents = paidAmountCents,
+      accountId = resolvedAccountId,
+      toAccountId = null,
+      categoryId = resolvedCategoryId,
+      timestampEpochMillis = timestamp,
+      note = note,
+      today = today,
+    )
+
+    when (txResult) {
+      is SaveTransactionResult.OverdraftBlocked -> {
+        _uiState.value = current.copy(
+          feedbackDialog = EntryFeedbackDialog.OverdraftBlocked(
+            accountName = txResult.accountName,
+            availableBalanceCents = txResult.availableBalanceCents,
+          ),
+        )
+        return true
+      }
+      is SaveTransactionResult.InvalidAmount, is SaveTransactionResult.InvalidTransferAccounts -> {
+        _uiState.value = current.copy(
+          feedbackDialog = EntryFeedbackDialog.EditBlocked("Enter a valid amount greater than $0.00."),
+        )
+        return true
+      }
+      is SaveTransactionResult.Success -> {
+        val updatedDmzItems = when (paymentResult) {
+          is DmzPaymentResult.PaidOff -> txResult.updatedData.dmzItems.filterNot { it.id == item.id }
+          is DmzPaymentResult.Updated -> txResult.updatedData.dmzItems.map {
+            if (it.id == item.id) paymentResult.updatedItem else it
+          }
+          DmzPaymentResult.InvalidAmount -> txResult.updatedData.dmzItems
+        }
+        val updatedData = txResult.updatedData.copy(dmzItems = updatedDmzItems)
+        val warning = txResult.warning
+        val dialog = if (warning is EntryWarning.WantsKeepDipped) {
+          EntryFeedbackDialog.WantsKeepDipped(
+            accountName = warning.accountName,
+            dippedAmountCents = warning.dippedAmountCents,
+            keepTargetCents = warning.keepTargetCents,
+            newBalanceCents = warning.newBalanceCents,
+          )
+        } else {
+          null
+        }
+        val snackbar = when {
+          paymentResult is DmzPaymentResult.PaidOff -> EntrySnackbarEvent.Info(
+            id = ++snackbarCounter,
+            message = "Paid off ${paymentResult.itemName} (${CurrencyFormatter.formatCad(paidAmountCents)}) · Removed from The DMZ",
+          )
+          warning is EntryWarning.WantsPaceOver -> EntrySnackbarEvent.WantsPaceOver(
+            id = ++snackbarCounter,
+            overAmountCents = warning.overAmountCents,
+          )
+          warning is EntryWarning.WantsKeepDipped -> null
+          else -> EntrySnackbarEvent.Saved(
+            id = ++snackbarCounter,
+            amountCents = paidAmountCents,
+          )
+        }
+
+        cachedData = updatedData
+        _uiState.value = buildMainState(
+          data = updatedData,
+          selectedTab = current.selectedTab,
+          previous = current,
+          overrideFeedbackDialog = dialog,
+          overrideSnackbarEvent = snackbar,
+        )
+        viewModelScope.launch { repository.save(updatedData) }
+        return true
+      }
+    }
+  }
+
+  fun pushBackDmzItem(itemId: String) {
+    val current = _uiState.value as? BudgetUiState.Main ?: return
+    val item = current.data.dmzItems.firstOrNull { it.id == itemId } ?: return
+    val pushed = DmzEngine.pushBack(item)
+    val updatedData = current.data.copy(
+      dmzItems = current.data.dmzItems.map { if (it.id == itemId) pushed else it },
+    )
+    persistAndRefresh(
+      updatedData = updatedData,
+      previous = current,
+      snackbar = EntrySnackbarEvent.Info(
+        id = ++snackbarCounter,
+        message = "Pushed ${pushed.name} to ${pushed.nextDueDate} (${CurrencyFormatter.formatCad(pushed.currentDueAmountCents)})",
+      ),
+    )
+  }
+
+  fun updateDmzItem(updatedItem: DmzItem) {
+    val current = _uiState.value as? BudgetUiState.Main ?: return
+    if (current.data.dmzItems.none { it.id == updatedItem.id }) return
+    val updatedData = current.data.copy(
+      dmzItems = current.data.dmzItems.map { if (it.id == updatedItem.id) updatedItem else it },
+    )
+    persistAndRefresh(
+      updatedData = updatedData,
+      previous = current,
+      snackbar = EntrySnackbarEvent.Updated(id = ++snackbarCounter),
+    )
+  }
+
+  fun deleteDmzItem(itemId: String) {
+    val current = _uiState.value as? BudgetUiState.Main ?: return
+    if (current.data.dmzItems.none { it.id == itemId }) return
+    val updatedData = current.data.copy(
+      dmzItems = current.data.dmzItems.filterNot { it.id == itemId },
+    )
+    persistAndRefresh(
+      updatedData = updatedData,
+      previous = current,
+      snackbar = EntrySnackbarEvent.Deleted(id = ++snackbarCounter),
+    )
   }
 
   // --- Main Navigation & Reset ---

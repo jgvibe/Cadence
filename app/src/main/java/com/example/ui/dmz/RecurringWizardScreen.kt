@@ -1,0 +1,1288 @@
+package com.example.ui.dmz
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.domain.BudgetEntryRules
+import com.example.domain.DmzEngine
+import com.example.model.Account
+import com.example.model.AccountRole
+import com.example.model.Category
+import com.example.model.DmzIntervalUnit
+import com.example.model.DmzItemType
+import com.example.model.TransactionType
+import com.example.ui.home.AccountPickerSheet
+import com.example.ui.home.CategoryPickerSheet
+import com.example.ui.home.EntryDatePickerDialog
+import com.example.ui.theme.CadenceTheme
+import com.example.util.CurrencyFormatter
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val wizardDateFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.CANADA)
+private val presetProviders = listOf("Amazon", "Affirm", "Klarna", "PayPal", "Bill")
+
+private enum class WizardCadencePreset {
+  WEEKLY,
+  BIWEEKLY,
+  MONTHLY,
+  CUSTOM,
+}
+
+data class RecurringWizardSubmission(
+  val type: DmzItemType,
+  val name: String,
+  val provider: String,
+  val amountCents: Long,
+  val paymentCount: Int,
+  val hasInterest: Boolean,
+  val aprPercent: Double?,
+  val firstDueDate: LocalDate,
+  val intervalCount: Int,
+  val intervalUnit: DmzIntervalUnit,
+  val accountId: String,
+  val categoryId: String?,
+  val payFirstNow: Boolean,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RecurringWizardOverlay(
+  initialAmountCents: Long,
+  initialAccountId: String,
+  initialCategoryId: String?,
+  accounts: List<Account>,
+  allCategories: List<Category>,
+  onCancel: () -> Unit,
+  onSave: (RecurringWizardSubmission) -> Unit,
+) {
+  val cs = MaterialTheme.colorScheme
+  val tokens = CadenceTheme.tokens
+
+  var step by remember { mutableIntStateOf(1) }
+
+  // Step 1
+  var itemType by remember { mutableStateOf(DmzItemType.BNPL) }
+  var name by remember { mutableStateOf("") }
+  var selectedProviderChip by remember { mutableStateOf("Amazon") }
+  var isCustomProvider by remember { mutableStateOf(false) }
+  var customProviderText by remember { mutableStateOf("") }
+
+  // Step 2
+  var amountInput by remember(initialAmountCents) {
+    mutableStateOf(if (initialAmountCents > 0L) CurrencyFormatter.formatEditable(initialAmountCents) else "")
+  }
+  var paymentCountInput by remember { mutableStateOf("4") }
+  var hasInterest by remember { mutableStateOf(false) }
+  var aprInput by remember { mutableStateOf("") }
+
+  // Step 3
+  var cadencePreset by remember { mutableStateOf(WizardCadencePreset.MONTHLY) }
+  var customIntervalInput by remember { mutableStateOf("2") }
+  var customIntervalUnit by remember { mutableStateOf(DmzIntervalUnit.WEEKS) }
+  var nextDueDate by remember { mutableStateOf(LocalDate.now()) }
+  var showDatePicker by remember { mutableStateOf(false) }
+
+  // Step 4
+  val resolvedInitialAccountId = remember(initialAccountId, accounts) {
+    initialAccountId.takeIf { id -> accounts.any { it.id == id } } ?: accounts.firstOrNull()?.id.orEmpty()
+  }
+  var accountId by remember(resolvedInitialAccountId) { mutableStateOf(resolvedInitialAccountId) }
+  val selectedAccount = accounts.firstOrNull { it.id == accountId } ?: accounts.firstOrNull()
+  val accountRole = selectedAccount?.role ?: AccountRole.OTHER
+  val scopedCategories = remember(allCategories, accountRole) {
+    BudgetEntryRules.scopedCategories(
+      allCategories = allCategories,
+      accountRole = accountRole,
+      transactionType = TransactionType.EXPENSE,
+    )
+  }
+  var categoryId by remember(initialCategoryId, resolvedInitialAccountId) {
+    val initialValid = initialCategoryId?.takeIf { id -> scopedCategories.any { it.id == id } }
+      ?: BudgetEntryRules.defaultCategoryId(allCategories, accountRole, TransactionType.EXPENSE)
+    mutableStateOf(initialValid)
+  }
+  var payFirstNow by remember { mutableStateOf(false) }
+  var showAccountSheet by remember { mutableStateOf(false) }
+  var showCategorySheet by remember { mutableStateOf(false) }
+
+  // Derived parsed values
+  val resolvedProvider = if (isCustomProvider) customProviderText.trim() else selectedProviderChip
+  val parsedAmountCents = CurrencyFormatter.parseCadToCents(amountInput) ?: 0L
+  val parsedPaymentCount = paymentCountInput.toIntOrNull()?.coerceIn(1, 240) ?: 0
+  val parsedApr: Double? = if (!hasInterest || aprInput.isBlank()) {
+    null
+  } else {
+    aprInput.trim().toDoubleOrNull()
+  }
+  val aprInvalid = hasInterest && aprInput.isNotBlank() && (parsedApr == null || parsedApr < 0.0 || !parsedApr.isFinite())
+
+  val resolvedIntervalCount = when (cadencePreset) {
+    WizardCadencePreset.WEEKLY -> 1
+    WizardCadencePreset.BIWEEKLY -> 2
+    WizardCadencePreset.MONTHLY -> 1
+    WizardCadencePreset.CUSTOM -> (customIntervalInput.toIntOrNull() ?: 0)
+  }
+  val resolvedIntervalUnit = when (cadencePreset) {
+    WizardCadencePreset.WEEKLY, WizardCadencePreset.BIWEEKLY -> DmzIntervalUnit.WEEKS
+    WizardCadencePreset.MONTHLY -> DmzIntervalUnit.MONTHS
+    WizardCadencePreset.CUSTOM -> customIntervalUnit
+  }
+
+  val step1Valid = name.trim().isNotEmpty() && resolvedProvider.isNotEmpty()
+  val step2Valid = parsedAmountCents > 0L && (itemType == DmzItemType.BILL || (parsedPaymentCount >= 1 && !aprInvalid))
+  val step3Valid = resolvedIntervalCount >= 1
+  val step4Valid = selectedAccount != null
+
+  val canProceed = when (step) {
+    1 -> step1Valid
+    2 -> step2Valid
+    3 -> step3Valid
+    4 -> step4Valid
+    else -> false
+  }
+
+  BackHandler {
+    if (step > 1) {
+      step -= 1
+    } else {
+      onCancel()
+    }
+  }
+
+  Surface(
+    color = cs.background,
+    modifier = Modifier
+      .fillMaxSize()
+      .testTag("recurring_wizard_overlay"),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .windowInsetsPadding(WindowInsets.safeDrawing)
+        .padding(horizontal = 16.dp)
+        .padding(top = 8.dp, bottom = 14.dp),
+    ) {
+      // Top Bar
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        IconButton(
+          onClick = {
+            if (step > 1) step -= 1 else onCancel()
+          },
+          modifier = Modifier.testTag("wizard_back_or_close"),
+        ) {
+          Icon(
+            imageVector = if (step > 1) Icons.AutoMirrored.Outlined.ArrowBack else Icons.Outlined.Close,
+            contentDescription = stringResource(if (step > 1) R.string.wizard_back else R.string.dialog_cancel),
+            tint = cs.onSurface,
+          )
+        }
+        Text(
+          text = stringResource(R.string.wizard_step_format, step),
+          style = MaterialTheme.typography.labelLarge.copy(
+            color = tokens.textSecondary,
+            fontWeight = FontWeight.SemiBold,
+          ),
+          modifier = Modifier.testTag("wizard_step_label"),
+        )
+        if (step > 1) {
+          IconButton(
+            onClick = onCancel,
+            modifier = Modifier.testTag("wizard_cancel_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Close,
+              contentDescription = stringResource(R.string.dialog_cancel),
+              tint = tokens.textSecondary,
+            )
+          }
+        } else {
+          Spacer(modifier = Modifier.size(48.dp))
+        }
+      }
+
+      LinearProgressIndicator(
+        progress = { step / 4f },
+        color = cs.primary,
+        trackColor = cs.surfaceContainerHigh,
+        strokeCap = StrokeCap.Round,
+        drawStopIndicator = {},
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(4.dp)
+          .padding(horizontal = 4.dp),
+      )
+
+      Spacer(modifier = Modifier.height(16.dp))
+
+      // Scrollable step body
+      Column(
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+      ) {
+        when (step) {
+          1 -> {
+            Text(
+              text = stringResource(R.string.wizard_step1_title),
+              style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+              color = cs.onBackground,
+            )
+
+            // Type selector: Bill vs BNPL
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              WizardTypeCard(
+                title = stringResource(R.string.wizard_type_bill),
+                subtitle = stringResource(R.string.wizard_type_bill_sub),
+                selected = itemType == DmzItemType.BILL,
+                onClick = {
+                  itemType = DmzItemType.BILL
+                  if (!isCustomProvider && selectedProviderChip == "Amazon") {
+                    selectedProviderChip = "Bill"
+                  }
+                },
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("wizard_type_bill"),
+              )
+              WizardTypeCard(
+                title = stringResource(R.string.wizard_type_bnpl),
+                subtitle = stringResource(R.string.wizard_type_bnpl_sub),
+                selected = itemType == DmzItemType.BNPL,
+                onClick = {
+                  itemType = DmzItemType.BNPL
+                  if (!isCustomProvider && selectedProviderChip == "Bill") {
+                    selectedProviderChip = "Amazon"
+                  }
+                },
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("wizard_type_bnpl"),
+              )
+            }
+
+            // Name
+            OutlinedTextField(
+              value = name,
+              onValueChange = { name = it },
+              label = { Text(stringResource(R.string.wizard_name_label)) },
+              placeholder = { Text(stringResource(R.string.wizard_name_hint), color = tokens.textTertiary) },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+              shape = tokens.smallShape,
+              colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = cs.primary,
+                unfocusedBorderColor = cs.outline,
+                focusedContainerColor = cs.surfaceContainer,
+                unfocusedContainerColor = cs.surfaceContainer,
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("wizard_name_input"),
+            )
+
+            // Provider chips
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text(
+                text = stringResource(R.string.wizard_provider_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.textSecondary,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                presetProviders.forEach { provider ->
+                  val selected = !isCustomProvider && selectedProviderChip == provider
+                  WizardChoiceChip(
+                    label = provider,
+                    selected = selected,
+                    onClick = {
+                      isCustomProvider = false
+                      selectedProviderChip = provider
+                    },
+                    modifier = Modifier.testTag("wizard_provider_${provider.lowercase()}"),
+                  )
+                }
+                WizardChoiceChip(
+                  label = stringResource(R.string.wizard_cadence_custom),
+                  selected = isCustomProvider,
+                  onClick = { isCustomProvider = true },
+                  modifier = Modifier.testTag("wizard_provider_custom"),
+                )
+              }
+
+              if (isCustomProvider) {
+                OutlinedTextField(
+                  value = customProviderText,
+                  onValueChange = { customProviderText = it },
+                  label = { Text(stringResource(R.string.wizard_provider_custom_label)) },
+                  singleLine = true,
+                  keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                  shape = tokens.smallShape,
+                  colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = cs.primary,
+                    unfocusedBorderColor = cs.outline,
+                    focusedContainerColor = cs.surfaceContainer,
+                    unfocusedContainerColor = cs.surfaceContainer,
+                  ),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("wizard_custom_provider_input"),
+                )
+              }
+            }
+          }
+
+          2 -> {
+            Text(
+              text = stringResource(
+                if (itemType == DmzItemType.BILL) R.string.wizard_step2_title_bill else R.string.wizard_step2_title_bnpl,
+              ),
+              style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+              color = cs.onBackground,
+            )
+
+            OutlinedTextField(
+              value = amountInput,
+              onValueChange = { raw ->
+                amountInput = raw.filter { it.isDigit() || it == '.' }
+              },
+              label = {
+                Text(
+                  stringResource(
+                    if (itemType == DmzItemType.BILL) R.string.wizard_amount_bill_label else R.string.wizard_amount_bnpl_label,
+                  ),
+                )
+              },
+              prefix = { Text("$", color = tokens.textSecondary) },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              shape = tokens.smallShape,
+              colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = cs.primary,
+                unfocusedBorderColor = cs.outline,
+                focusedContainerColor = cs.surfaceContainer,
+                unfocusedContainerColor = cs.surfaceContainer,
+              ),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("wizard_amount_input"),
+            )
+
+            if (itemType == DmzItemType.BNPL) {
+              // Payment Count presets + stepper
+              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                  text = stringResource(R.string.wizard_payments_label),
+                  style = MaterialTheme.typography.labelLarge,
+                  color = tokens.textSecondary,
+                )
+                FlowRow(
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  listOf(2, 3, 4, 6, 12).forEach { count ->
+                    WizardChoiceChip(
+                      label = count.toString(),
+                      selected = parsedPaymentCount == count,
+                      onClick = { paymentCountInput = count.toString() },
+                      modifier = Modifier.testTag("wizard_count_$count"),
+                    )
+                  }
+                }
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  IconButton(
+                    onClick = {
+                      val next = (parsedPaymentCount - 1).coerceAtLeast(1)
+                      paymentCountInput = next.toString()
+                    },
+                    modifier = Modifier.testTag("wizard_count_minus"),
+                  ) {
+                    Icon(Icons.Outlined.Remove, contentDescription = "Decrease payments", tint = cs.onSurface)
+                  }
+                  OutlinedTextField(
+                    value = paymentCountInput,
+                    onValueChange = { raw ->
+                      paymentCountInput = raw.filter { it.isDigit() }.take(3)
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = tokens.smallShape,
+                    colors = OutlinedTextFieldDefaults.colors(
+                      focusedBorderColor = cs.primary,
+                      unfocusedBorderColor = cs.outline,
+                      focusedContainerColor = cs.surfaceContainer,
+                      unfocusedContainerColor = cs.surfaceContainer,
+                    ),
+                    modifier = Modifier
+                      .weight(1f)
+                      .testTag("wizard_count_input"),
+                  )
+                  IconButton(
+                    onClick = {
+                      val next = (parsedPaymentCount + 1).coerceAtMost(240)
+                      paymentCountInput = next.toString()
+                    },
+                    modifier = Modifier.testTag("wizard_count_plus"),
+                  ) {
+                    Icon(Icons.Outlined.Add, contentDescription = "Increase payments", tint = cs.onSurface)
+                  }
+                }
+              }
+
+              // Live auto-division summary
+              if (parsedAmountCents > 0L && parsedPaymentCount >= 1) {
+                val split = DmzEngine.splitBnplAmount(parsedAmountCents, parsedPaymentCount)
+                val summaryText = if (parsedPaymentCount == 1) {
+                  "1 payment · ${CurrencyFormatter.formatCad(split.finalAmountCents)}"
+                } else if (split.baseAmountCents == split.finalAmountCents) {
+                  "$parsedPaymentCount payments · ${CurrencyFormatter.formatCad(split.baseAmountCents)} each"
+                } else {
+                  "${parsedPaymentCount - 1} × ${CurrencyFormatter.formatCad(split.baseAmountCents)} · final ${CurrencyFormatter.formatCad(split.finalAmountCents)}"
+                }
+                Surface(
+                  shape = tokens.smallShape,
+                  color = cs.primaryContainer,
+                  border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.4f)),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Text(
+                    text = summaryText,
+                    style = tokens.moneyBodyStyle.copy(
+                      color = cs.primary,
+                      fontWeight = FontWeight.SemiBold,
+                    ),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                  )
+                }
+              }
+
+              // Has Interest toggle + optional APR %
+              Surface(
+                shape = tokens.cardShape,
+                color = tokens.cardColor,
+                border = if (hasInterest) BorderStroke(1.dp, tokens.statusAmber.copy(alpha = 0.7f)) else tokens.cardBorder(),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(
+                  modifier = Modifier.padding(14.dp),
+                  verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Text(
+                      text = stringResource(R.string.wizard_has_interest),
+                      style = MaterialTheme.typography.titleSmall,
+                      color = cs.onSurface,
+                    )
+                    Switch(
+                      checked = hasInterest,
+                      onCheckedChange = { hasInterest = it },
+                      colors = SwitchDefaults.colors(
+                        checkedThumbColor = cs.onPrimary,
+                        checkedTrackColor = tokens.statusAmber,
+                      ),
+                      modifier = Modifier.testTag("wizard_has_interest_switch"),
+                    )
+                  }
+                  if (hasInterest) {
+                    OutlinedTextField(
+                      value = aprInput,
+                      onValueChange = { raw ->
+                        aprInput = raw.filter { it.isDigit() || it == '.' }
+                      },
+                      label = { Text(stringResource(R.string.wizard_apr_label)) },
+                      placeholder = { Text("29.9", color = tokens.textTertiary) },
+                      suffix = { Text("%", color = tokens.textSecondary) },
+                      isError = aprInvalid,
+                      singleLine = true,
+                      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                      shape = tokens.smallShape,
+                      colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = tokens.statusAmber,
+                        unfocusedBorderColor = cs.outline,
+                        focusedContainerColor = cs.surfaceContainer,
+                        unfocusedContainerColor = cs.surfaceContainer,
+                      ),
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("wizard_apr_input"),
+                    )
+                  }
+                }
+              }
+            }
+          }
+
+          3 -> {
+            Text(
+              text = stringResource(R.string.wizard_step3_title),
+              style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+              color = cs.onBackground,
+            )
+
+            // Cadence chips
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text(
+                text = stringResource(R.string.wizard_cadence_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.textSecondary,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                WizardChoiceChip(
+                  label = stringResource(R.string.wizard_cadence_weekly),
+                  selected = cadencePreset == WizardCadencePreset.WEEKLY,
+                  onClick = { cadencePreset = WizardCadencePreset.WEEKLY },
+                  modifier = Modifier.testTag("wizard_cadence_weekly"),
+                )
+                WizardChoiceChip(
+                  label = stringResource(R.string.wizard_cadence_biweekly),
+                  selected = cadencePreset == WizardCadencePreset.BIWEEKLY,
+                  onClick = { cadencePreset = WizardCadencePreset.BIWEEKLY },
+                  modifier = Modifier.testTag("wizard_cadence_biweekly"),
+                )
+                WizardChoiceChip(
+                  label = stringResource(R.string.wizard_cadence_monthly),
+                  selected = cadencePreset == WizardCadencePreset.MONTHLY,
+                  onClick = { cadencePreset = WizardCadencePreset.MONTHLY },
+                  modifier = Modifier.testTag("wizard_cadence_monthly"),
+                )
+                WizardChoiceChip(
+                  label = stringResource(R.string.wizard_cadence_custom),
+                  selected = cadencePreset == WizardCadencePreset.CUSTOM,
+                  onClick = { cadencePreset = WizardCadencePreset.CUSTOM },
+                  modifier = Modifier.testTag("wizard_cadence_custom"),
+                )
+              }
+
+              if (cadencePreset == WizardCadencePreset.CUSTOM) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text("Every", style = MaterialTheme.typography.bodyMedium, color = tokens.textSecondary)
+                  OutlinedTextField(
+                    value = customIntervalInput,
+                    onValueChange = { raw -> customIntervalInput = raw.filter { it.isDigit() }.take(3) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = tokens.smallShape,
+                    colors = OutlinedTextFieldDefaults.colors(
+                      focusedBorderColor = cs.primary,
+                      unfocusedBorderColor = cs.outline,
+                      focusedContainerColor = cs.surfaceContainer,
+                      unfocusedContainerColor = cs.surfaceContainer,
+                    ),
+                    modifier = Modifier
+                      .width(76.dp)
+                      .testTag("wizard_custom_interval_input"),
+                  )
+                  Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    DmzIntervalUnit.entries.forEach { unit ->
+                      val label = when (unit) {
+                        DmzIntervalUnit.DAYS -> "Days"
+                        DmzIntervalUnit.WEEKS -> "Wks"
+                        DmzIntervalUnit.MONTHS -> "Mos"
+                      }
+                      WizardChoiceChip(
+                        label = label,
+                        selected = customIntervalUnit == unit,
+                        onClick = { customIntervalUnit = unit },
+                        modifier = Modifier.testTag("wizard_unit_${unit.name.lowercase()}"),
+                      )
+                    }
+                  }
+                }
+              }
+            }
+
+            // Next Due Date selector
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                text = stringResource(R.string.wizard_next_due_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.textSecondary,
+              )
+              Surface(
+                shape = tokens.smallShape,
+                color = cs.surfaceContainer,
+                border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.5f)),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .minimumInteractiveComponentSize()
+                  .clip(tokens.smallShape)
+                  .clickable { showDatePicker = true }
+                  .testTag("wizard_next_due_button"),
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Outlined.CalendarToday,
+                      contentDescription = null,
+                      tint = cs.primary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                      text = nextDueDate.format(wizardDateFormatter),
+                      style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                      color = cs.onSurface,
+                    )
+                  }
+                  Text(
+                    text = "Change",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.primary,
+                  )
+                }
+              }
+            }
+
+            // Live auto-generated schedule / payoff preview
+            if (resolvedIntervalCount >= 1) {
+              val preview = remember(
+                itemType,
+                parsedAmountCents,
+                parsedPaymentCount,
+                nextDueDate,
+                resolvedIntervalCount,
+                resolvedIntervalUnit,
+              ) {
+                DmzEngine.previewSchedule(
+                  type = itemType,
+                  amountCents = parsedAmountCents,
+                  paymentCount = parsedPaymentCount.coerceAtLeast(1),
+                  firstDueDate = nextDueDate,
+                  intervalCount = resolvedIntervalCount,
+                  intervalUnit = resolvedIntervalUnit,
+                )
+              }
+              Surface(
+                shape = tokens.cardShape,
+                color = tokens.cardColor,
+                border = tokens.cardBorder(),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("wizard_schedule_preview"),
+              ) {
+                Column(
+                  modifier = Modifier.padding(14.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Text(
+                      text = stringResource(R.string.wizard_schedule_preview),
+                      style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                      color = cs.onSurface,
+                    )
+                    if (preview.payoffDate != null) {
+                      Text(
+                        text = "Payoff: ${preview.payoffDate.format(wizardDateFormatter)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                          color = cs.primary,
+                          fontWeight = FontWeight.SemiBold,
+                        ),
+                      )
+                    } else {
+                      Text(
+                        text = DmzEngine.formatCadenceLabel(resolvedIntervalCount, resolvedIntervalUnit),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textSecondary,
+                      )
+                    }
+                  }
+                  HorizontalDivider(color = tokens.dividerColor)
+
+                  val shown = if (preview.entries.size <= 6) {
+                    preview.entries
+                  } else {
+                    preview.entries.take(5)
+                  }
+                  shown.forEach { entry ->
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                      Text(
+                        text = "#${entry.index} · ${entry.date.format(wizardDateFormatter)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.textSecondary,
+                      )
+                      Text(
+                        text = CurrencyFormatter.formatCad(entry.amountCents),
+                        style = tokens.moneyBodyStyle.copy(fontSize = 13.sp, color = cs.onSurface),
+                      )
+                    }
+                  }
+                  if (preview.entries.size > 6) {
+                    val last = preview.entries.last()
+                    val hiddenCount = preview.entries.size - 6
+                    if (hiddenCount > 0) {
+                      Text(
+                        text = "… $hiddenCount more payments",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tokens.textTertiary,
+                      )
+                    }
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                      Text(
+                        text = "#${last.index} (Final) · ${last.date.format(wizardDateFormatter)}",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = cs.onSurface,
+                      )
+                      Text(
+                        text = CurrencyFormatter.formatCad(last.amountCents),
+                        style = tokens.moneyBodyStyle.copy(
+                          fontSize = 13.sp,
+                          fontWeight = FontWeight.SemiBold,
+                          color = cs.primary,
+                        ),
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          4 -> {
+            Text(
+              text = stringResource(R.string.wizard_step4_title),
+              style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+              color = cs.onBackground,
+            )
+
+            // Summary Card
+            val split = if (itemType == DmzItemType.BNPL) {
+              DmzEngine.splitBnplAmount(parsedAmountCents, parsedPaymentCount.coerceAtLeast(1))
+            } else {
+              null
+            }
+            Surface(
+              shape = tokens.cardShape,
+              color = tokens.cardColor,
+              border = tokens.cardBorder(),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text = "$resolvedProvider · ${name.trim()}",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                  )
+                  Text(
+                    text = CurrencyFormatter.formatCad(parsedAmountCents),
+                    style = tokens.moneyTitleStyle.copy(fontSize = 18.sp, color = cs.primary),
+                  )
+                }
+                val cadenceStr = DmzEngine.formatCadenceLabel(resolvedIntervalCount, resolvedIntervalUnit)
+                val detailLine = if (itemType == DmzItemType.BNPL && split != null) {
+                  "$parsedPaymentCount payments (${CurrencyFormatter.formatCad(split.baseAmountCents)}) · $cadenceStr · Starts ${nextDueDate.format(wizardDateFormatter)}"
+                } else {
+                  "Static Bill · $cadenceStr · Starts ${nextDueDate.format(wizardDateFormatter)}"
+                }
+                Text(
+                  text = detailLine,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = tokens.textSecondary,
+                )
+                DmzEngine.formatAprBadge(hasInterest, parsedApr)?.let { badge ->
+                  Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                      color = tokens.statusAmberOnBg,
+                      fontWeight = FontWeight.Bold,
+                    ),
+                    modifier = Modifier
+                      .clip(tokens.smallShape)
+                      .background(tokens.statusAmberBg)
+                      .padding(horizontal = 8.dp, vertical = 3.dp),
+                  )
+                }
+              }
+            }
+
+            // Inherited Account selector
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                text = stringResource(R.string.wizard_account_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.textSecondary,
+              )
+              WizardPickerRow(
+                label = selectedAccount?.name ?: "-",
+                onClick = { showAccountSheet = true },
+                modifier = Modifier.testTag("wizard_account_picker"),
+              )
+            }
+
+            // Inherited Category selector (Parent -> Child)
+            val resolvedCatObj = scopedCategories.firstOrNull { it.id == categoryId }
+            val categoryDisplay = remember(resolvedCatObj, allCategories) {
+              formatParentChildCategory(resolvedCatObj, allCategories)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                text = stringResource(R.string.wizard_category_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.textSecondary,
+              )
+              WizardPickerRow(
+                label = categoryDisplay,
+                onClick = { showCategorySheet = true },
+                modifier = Modifier.testTag("wizard_category_picker"),
+              )
+            }
+
+            // BNPL quarantine choice
+            if (itemType == DmzItemType.BNPL && split != null) {
+              val firstAmt = if (parsedPaymentCount == 1) split.finalAmountCents else split.baseAmountCents
+              val steppedDate = DmzEngine.advanceDate(
+                anchorDate = nextDueDate,
+                currentDate = nextDueDate,
+                intervalCount = resolvedIntervalCount.coerceAtLeast(1),
+                intervalUnit = resolvedIntervalUnit,
+                steps = 1,
+              )
+              val payNowSub = if (parsedPaymentCount <= 1) {
+                "Logs ${CurrencyFormatter.formatCad(firstAmt)} to History today · Nothing left to quarantine"
+              } else {
+                "Logs ${CurrencyFormatter.formatCad(firstAmt)} to History today · Quarantines ${parsedPaymentCount - 1} starting ${steppedDate.format(wizardDateFormatter)}"
+              }
+              val straightSub = "No History entry · Quarantines all $parsedPaymentCount starting ${nextDueDate.format(wizardDateFormatter)}"
+
+              Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                  text = stringResource(R.string.wizard_bnpl_mode_label),
+                  style = MaterialTheme.typography.labelLarge,
+                  color = tokens.textSecondary,
+                )
+                WizardOptionCard(
+                  title = stringResource(R.string.wizard_bnpl_pay_first),
+                  subtitle = payNowSub,
+                  selected = payFirstNow,
+                  onClick = { payFirstNow = true },
+                  modifier = Modifier.testTag("wizard_mode_pay_first"),
+                )
+                WizardOptionCard(
+                  title = stringResource(R.string.wizard_bnpl_straight),
+                  subtitle = straightSub,
+                  selected = !payFirstNow,
+                  onClick = { payFirstNow = false },
+                  modifier = Modifier.testTag("wizard_mode_straight"),
+                )
+              }
+            }
+          }
+        }
+      }
+
+      Spacer(modifier = Modifier.height(12.dp))
+
+      // Bottom navigation bar
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        if (step > 1) {
+          OutlinedButton(
+            onClick = { step -= 1 },
+            shape = tokens.buttonShape,
+            border = BorderStroke(1.dp, cs.outline),
+            modifier = Modifier
+              .weight(1f)
+              .height(52.dp)
+              .testTag("wizard_prev_button"),
+          ) {
+            Text(stringResource(R.string.wizard_back), color = cs.onSurface)
+          }
+        }
+        Button(
+          onClick = {
+            if (step < 4) {
+              step += 1
+            } else {
+              onSave(
+                RecurringWizardSubmission(
+                  type = itemType,
+                  name = name.trim(),
+                  provider = resolvedProvider,
+                  amountCents = parsedAmountCents,
+                  paymentCount = if (itemType == DmzItemType.BNPL) parsedPaymentCount.coerceAtLeast(1) else 1,
+                  hasInterest = itemType == DmzItemType.BNPL && hasInterest,
+                  aprPercent = if (itemType == DmzItemType.BNPL && hasInterest) parsedApr else null,
+                  firstDueDate = nextDueDate,
+                  intervalCount = resolvedIntervalCount.coerceAtLeast(1),
+                  intervalUnit = resolvedIntervalUnit,
+                  accountId = selectedAccount?.id.orEmpty(),
+                  categoryId = resolvedCatId(scopedCategories, categoryId),
+                  payFirstNow = itemType == DmzItemType.BNPL && payFirstNow,
+                ),
+              )
+            }
+          },
+          enabled = canProceed,
+          shape = tokens.buttonShape,
+          colors = ButtonDefaults.buttonColors(
+            containerColor = cs.primary,
+            contentColor = cs.onPrimary,
+          ),
+          modifier = Modifier
+            .weight(if (step > 1) 1.6f else 1f)
+            .height(52.dp)
+            .testTag(if (step < 4) "wizard_next_button" else "wizard_save_button"),
+        ) {
+          Text(
+            text = when {
+              step < 4 -> stringResource(R.string.wizard_next)
+              itemType == DmzItemType.BILL -> stringResource(R.string.wizard_save_bill)
+              else -> stringResource(R.string.wizard_save_bnpl)
+            },
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+          )
+        }
+      }
+    }
+  }
+
+  if (showDatePicker) {
+    EntryDatePickerDialog(
+      initialDate = nextDueDate,
+      onDateSelected = { nextDueDate = it },
+      onDismiss = { showDatePicker = false },
+    )
+  }
+
+  if (showAccountSheet) {
+    AccountPickerSheet(
+      title = stringResource(R.string.wizard_account_label),
+      accounts = accounts,
+      selectedAccountId = accountId,
+      onSelect = { newId ->
+        accountId = newId
+        val newRole = accounts.firstOrNull { it.id == newId }?.role ?: AccountRole.OTHER
+        val newScoped = BudgetEntryRules.scopedCategories(allCategories, newRole, TransactionType.EXPENSE)
+        if (categoryId == null || newScoped.none { it.id == categoryId }) {
+          categoryId = BudgetEntryRules.defaultCategoryId(allCategories, newRole, TransactionType.EXPENSE)
+        }
+      },
+      onDismiss = { showAccountSheet = false },
+    )
+  }
+
+  if (showCategorySheet) {
+    CategoryPickerSheet(
+      categories = scopedCategories,
+      selectedCategoryId = categoryId,
+      showParentHeaders = accountRole == AccountRole.OTHER,
+      onSelect = { categoryId = it },
+      onDismiss = { showCategorySheet = false },
+    )
+  }
+}
+
+private fun resolvedCatId(scoped: List<Category>, candidate: String?): String? =
+  candidate?.takeIf { id -> scoped.any { it.id == id } }
+    ?: scoped.firstOrNull { it.parentId == null }?.id
+    ?: scoped.firstOrNull()?.id
+
+internal fun formatParentChildCategory(
+  category: Category?,
+  allCategories: List<Category>,
+): String {
+  if (category == null) return "None"
+  if (category.parentId == null) return "${category.name} › None"
+  val parent = allCategories.firstOrNull { it.id == category.parentId }
+  return if (parent != null) "${parent.name} › ${category.name}" else category.name
+}
+
+@Composable
+private fun WizardTypeCard(
+  title: String,
+  subtitle: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val cs = MaterialTheme.colorScheme
+  val tokens = CadenceTheme.tokens
+  Surface(
+    shape = tokens.cardShape,
+    color = if (selected) cs.primaryContainer else tokens.cardColor,
+    border = tokens.cardBorder(selected = selected),
+    modifier = modifier
+      .minimumInteractiveComponentSize()
+      .clip(tokens.cardShape)
+      .clickable(onClick = onClick),
+  ) {
+    Column(
+      modifier = Modifier.padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+          color = if (selected) cs.primary else cs.onSurface,
+        )
+        if (selected) {
+          Icon(
+            imageVector = Icons.Outlined.Check,
+            contentDescription = null,
+            tint = cs.primary,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+      }
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (selected) cs.onPrimaryContainer else tokens.textSecondary,
+      )
+    }
+  }
+}
+
+@Composable
+private fun WizardChoiceChip(
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val cs = MaterialTheme.colorScheme
+  val tokens = CadenceTheme.tokens
+  Surface(
+    shape = tokens.chipShape,
+    color = if (selected) cs.primaryContainer else cs.surfaceContainer,
+    border = tokens.chipBorder(selected = selected),
+    modifier = modifier
+      .minimumInteractiveComponentSize()
+      .clip(tokens.chipShape)
+      .clickable(onClick = onClick),
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelLarge.copy(
+        color = if (selected) cs.primary else tokens.textSecondary,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+      ),
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+    )
+  }
+}
+
+@Composable
+private fun WizardPickerRow(
+  label: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val cs = MaterialTheme.colorScheme
+  val tokens = CadenceTheme.tokens
+  Surface(
+    shape = tokens.smallShape,
+    color = cs.surfaceContainer,
+    border = tokens.chipBorder(selected = false),
+    modifier = modifier
+      .fillMaxWidth()
+      .minimumInteractiveComponentSize()
+      .clip(tokens.smallShape)
+      .clickable(onClick = onClick),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 14.dp, vertical = 14.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+        color = cs.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+      Icon(
+        imageVector = Icons.Outlined.KeyboardArrowDown,
+        contentDescription = null,
+        tint = tokens.textSecondary,
+        modifier = Modifier.size(18.dp),
+      )
+    }
+  }
+}
+
+@Composable
+private fun WizardOptionCard(
+  title: String,
+  subtitle: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val cs = MaterialTheme.colorScheme
+  val tokens = CadenceTheme.tokens
+  Surface(
+    shape = tokens.cardShape,
+    color = if (selected) cs.primaryContainer else tokens.cardColor,
+    border = tokens.cardBorder(selected = selected),
+    modifier = modifier
+      .fillMaxWidth()
+      .minimumInteractiveComponentSize()
+      .clip(tokens.cardShape)
+      .clickable(onClick = onClick),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(14.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+      ) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+          color = if (selected) cs.primary else cs.onSurface,
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = if (selected) cs.onPrimaryContainer else tokens.textSecondary,
+        )
+      }
+      if (selected) {
+        Spacer(modifier = Modifier.width(10.dp))
+        Icon(
+          imageVector = Icons.Outlined.Check,
+          contentDescription = null,
+          tint = cs.primary,
+          modifier = Modifier.size(20.dp),
+        )
+      }
+    }
+  }
+}

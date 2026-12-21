@@ -78,6 +78,8 @@ import com.example.ui.BudgetUiState
 import com.example.ui.BudgetViewModel
 import com.example.ui.EntrySnackbarEvent
 import com.example.ui.MainTab
+import com.example.ui.dmz.DmzScreen
+import com.example.ui.dmz.RecurringWizardOverlay
 import com.example.ui.history.HistoryScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.onboarding.OnboardingScreen
@@ -208,8 +210,9 @@ private fun CadenceApp(
       val coroutineScope = rememberCoroutineScope()
       var homeSheetOpen by remember { mutableStateOf(false) }
       var historySheetOpen by remember { mutableStateOf(false) }
+      var dmzSheetOpen by remember { mutableStateOf(false) }
 
-      // Keep pager in sync when tab changes programmatically (e.g. rollover transfer or favorite load)
+      // Keep pager in sync when tab changes programmatically (e.g. rollover transfer, favorite load, or DMZ alert pill)
       LaunchedEffect(uiState.selectedTab) {
         val targetPage = uiState.selectedTab.ordinal
         if (pagerState.currentPage != targetPage) {
@@ -225,11 +228,15 @@ private fun CadenceApp(
         }
       }
 
-      // Back handling: close Settings first, otherwise animate back from History -> Home
-      BackHandler(enabled = uiState.isSettingsOpen) {
+      // Back handling: close Settings first, otherwise animate back from DMZ/History -> Home
+      BackHandler(enabled = uiState.isSettingsOpen && !uiState.isRecurringWizardOpen) {
         viewModel.closeSettings()
       }
-      BackHandler(enabled = !uiState.isSettingsOpen && pagerState.currentPage == MainTab.HISTORY.ordinal) {
+      BackHandler(
+        enabled = !uiState.isSettingsOpen &&
+          !uiState.isRecurringWizardOpen &&
+          pagerState.currentPage != MainTab.HOME.ordinal,
+      ) {
         coroutineScope.launch {
           pagerState.animateScrollToPage(MainTab.HOME.ordinal)
         }
@@ -324,8 +331,10 @@ private fun CadenceApp(
       }
 
       val showPageDots = !uiState.isSettingsOpen &&
+        !uiState.isRecurringWizardOpen &&
         !homeSheetOpen &&
         !historySheetOpen &&
+        !dmzSheetOpen &&
         uiState.editingTransaction == null
 
       Box(
@@ -333,7 +342,7 @@ private fun CadenceApp(
           .fillMaxSize()
           .background(cs.background),
       ) {
-        // Primary 2-page HorizontalPager: Home (0) <-> History (1)
+        // Primary 3-page HorizontalPager: DMZ (0) <-> Home (1, default) <-> History (2)
         Column(
           modifier = Modifier
             .fillMaxSize()
@@ -349,6 +358,16 @@ private fun CadenceApp(
               .testTag("main_horizontal_pager"),
           ) { page ->
             when (MainTab.entries[page]) {
+              MainTab.DMZ -> DmzScreen(
+                state = uiState,
+                onPayAndLog = viewModel::payAndLogDmzItem,
+                onPushBack = viewModel::pushBackDmzItem,
+                onSaveEdit = viewModel::updateDmzItem,
+                onDelete = viewModel::deleteDmzItem,
+                onSheetOpenChange = { dmzSheetOpen = it },
+                modifier = Modifier.fillMaxSize(),
+              )
+
               MainTab.HOME -> HomeScreen(
                 state = uiState,
                 onSelectAccountPill = viewModel::selectAccountPill,
@@ -371,6 +390,8 @@ private fun CadenceApp(
                 onUndoTransaction = viewModel::undoTransaction,
                 onDismissFeedbackDialog = viewModel::dismissFeedbackDialog,
                 onOpenSettings = viewModel::openSettings,
+                onOpenRecurringWizard = viewModel::openRecurringWizard,
+                onNavigateToDmz = { viewModel.selectTab(MainTab.DMZ) },
                 onConsumeOpenFavoritesRequest = viewModel::consumeOpenFavoritesRequest,
                 onSheetOpenChange = { homeSheetOpen = it },
                 modifier = Modifier.fillMaxSize(),
@@ -466,7 +487,24 @@ private fun CadenceApp(
           }
         }
 
-        // Global SnackbarHost visible on Home, History, and Settings above the gesture bar
+        // Full-screen Recurring Setup Wizard overlay (sole entry from Numpad; preserves Numpad on cancel)
+        AnimatedVisibility(
+          visible = uiState.isRecurringWizardOpen,
+          enter = fadeIn(tween(180)),
+          exit = fadeOut(tween(150)),
+        ) {
+          RecurringWizardOverlay(
+            initialAmountCents = CurrencyFormatter.parseCadToCents(uiState.rawExpression) ?: 0L,
+            initialAccountId = uiState.loggingAccountId,
+            initialCategoryId = uiState.selectedCategory?.id,
+            accounts = uiState.data.accounts,
+            allCategories = uiState.data.categories,
+            onCancel = viewModel::closeRecurringWizard,
+            onSave = viewModel::saveRecurringWizard,
+          )
+        }
+
+        // Global SnackbarHost visible on DMZ, Home, History, and Settings above the gesture bar
         SnackbarHost(
           hostState = snackbarHostState,
           modifier = Modifier
@@ -503,6 +541,7 @@ private fun PagerDotIndicator(
 ) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
+  val dmzLabel = stringResource(R.string.nav_dmz)
   val homeLabel = stringResource(R.string.nav_home)
   val historyLabel = stringResource(R.string.nav_history)
 
@@ -515,9 +554,10 @@ private fun PagerDotIndicator(
     verticalAlignment = Alignment.CenterVertically,
   ) {
     listOf(
-      MainTab.HOME.ordinal to homeLabel,
-      MainTab.HISTORY.ordinal to historyLabel,
-    ).forEach { (pageIndex, label) ->
+      Triple(MainTab.DMZ.ordinal, dmzLabel, "dmz"),
+      Triple(MainTab.HOME.ordinal, homeLabel, "home"),
+      Triple(MainTab.HISTORY.ordinal, historyLabel, "history"),
+    ).forEach { (pageIndex, label, tagSuffix) ->
       val isSelected = currentPage == pageIndex
       val dotWidth by animateDpAsState(
         targetValue = if (isSelected) 18.dp else 6.dp,
@@ -544,7 +584,7 @@ private fun PagerDotIndicator(
             role = Role.Tab,
             onClick = { onSelectPage(pageIndex) },
           )
-          .testTag("pager_dot_${if (pageIndex == 0) "home" else "history"}"),
+          .testTag("pager_dot_$tagSuffix"),
       ) {
         Box(
           modifier = Modifier

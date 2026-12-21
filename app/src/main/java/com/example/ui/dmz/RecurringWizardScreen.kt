@@ -66,7 +66,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.BudgetEntryRules
+import com.example.domain.DmzCadencePreset
 import com.example.domain.DmzEngine
+import com.example.domain.DmzWizardRules
 import com.example.model.Account
 import com.example.model.AccountRole
 import com.example.model.Category
@@ -83,14 +85,6 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val wizardDateFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.CANADA)
-private val presetProviders = listOf("Amazon", "Affirm", "Klarna", "PayPal", "Bill")
-
-private enum class WizardCadencePreset {
-  WEEKLY,
-  BIWEEKLY,
-  MONTHLY,
-  CUSTOM,
-}
 
 data class RecurringWizardSubmission(
   val type: DmzItemType,
@@ -99,7 +93,6 @@ data class RecurringWizardSubmission(
   val amountCents: Long,
   val paymentCount: Int,
   val hasInterest: Boolean,
-  val aprPercent: Double?,
   val firstDueDate: LocalDate,
   val intervalCount: Int,
   val intervalUnit: DmzIntervalUnit,
@@ -122,14 +115,13 @@ fun RecurringWizardOverlay(
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
 
+  val today = remember { LocalDate.now() }
   var step by remember { mutableIntStateOf(1) }
 
   // Step 1
   var itemType by remember { mutableStateOf(DmzItemType.BNPL) }
   var name by remember { mutableStateOf("") }
-  var selectedProviderChip by remember { mutableStateOf("Amazon") }
-  var isCustomProvider by remember { mutableStateOf(false) }
-  var customProviderText by remember { mutableStateOf("") }
+  var providerState by remember { mutableStateOf(DmzWizardRules.initialProviderForNew(DmzItemType.BNPL)) }
 
   // Step 2
   var amountInput by remember(initialAmountCents) {
@@ -137,16 +129,14 @@ fun RecurringWizardOverlay(
   }
   var paymentCountInput by remember { mutableStateOf("4") }
   var hasInterest by remember { mutableStateOf(false) }
-  var aprInput by remember { mutableStateOf("") }
 
-  // Step 3
-  var cadencePreset by remember { mutableStateOf(WizardCadencePreset.MONTHLY) }
+  // Step 3 & Step 4 cadence-aware defaults
+  var scheduleState by remember { mutableStateOf(DmzWizardRules.initialScheduleState(DmzItemType.BNPL, today)) }
   var customIntervalInput by remember { mutableStateOf("2") }
   var customIntervalUnit by remember { mutableStateOf(DmzIntervalUnit.WEEKS) }
-  var nextDueDate by remember { mutableStateOf(LocalDate.now()) }
   var showDatePicker by remember { mutableStateOf(false) }
 
-  // Step 4
+  // Step 4 account/category
   val resolvedInitialAccountId = remember(initialAccountId, accounts) {
     initialAccountId.takeIf { id -> accounts.any { it.id == id } } ?: accounts.firstOrNull()?.id.orEmpty()
   }
@@ -165,35 +155,29 @@ fun RecurringWizardOverlay(
       ?: BudgetEntryRules.defaultCategoryId(allCategories, accountRole, TransactionType.EXPENSE)
     mutableStateOf(initialValid)
   }
-  var payFirstNow by remember { mutableStateOf(false) }
   var showAccountSheet by remember { mutableStateOf(false) }
   var showCategorySheet by remember { mutableStateOf(false) }
 
   // Derived parsed values
-  val resolvedProvider = if (isCustomProvider) customProviderText.trim() else selectedProviderChip
+  val resolvedProvider = providerState.resolvedFor(itemType)
   val parsedAmountCents = CurrencyFormatter.parseCadToCents(amountInput) ?: 0L
   val parsedPaymentCount = paymentCountInput.toIntOrNull()?.coerceIn(1, 240) ?: 0
-  val parsedApr: Double? = if (!hasInterest || aprInput.isBlank()) {
-    null
-  } else {
-    aprInput.trim().toDoubleOrNull()
-  }
-  val aprInvalid = hasInterest && aprInput.isNotBlank() && (parsedApr == null || parsedApr < 0.0 || !parsedApr.isFinite())
 
-  val resolvedIntervalCount = when (cadencePreset) {
-    WizardCadencePreset.WEEKLY -> 1
-    WizardCadencePreset.BIWEEKLY -> 2
-    WizardCadencePreset.MONTHLY -> 1
-    WizardCadencePreset.CUSTOM -> (customIntervalInput.toIntOrNull() ?: 0)
+  val resolvedIntervalCount = when (scheduleState.cadencePreset) {
+    DmzCadencePreset.WEEKLY -> 1
+    DmzCadencePreset.BIWEEKLY -> 2
+    DmzCadencePreset.MONTHLY -> 1
+    DmzCadencePreset.CUSTOM -> (customIntervalInput.toIntOrNull() ?: 0)
   }
-  val resolvedIntervalUnit = when (cadencePreset) {
-    WizardCadencePreset.WEEKLY, WizardCadencePreset.BIWEEKLY -> DmzIntervalUnit.WEEKS
-    WizardCadencePreset.MONTHLY -> DmzIntervalUnit.MONTHS
-    WizardCadencePreset.CUSTOM -> customIntervalUnit
+  val resolvedIntervalUnit = when (scheduleState.cadencePreset) {
+    DmzCadencePreset.WEEKLY, DmzCadencePreset.BIWEEKLY -> DmzIntervalUnit.WEEKS
+    DmzCadencePreset.MONTHLY -> DmzIntervalUnit.MONTHS
+    DmzCadencePreset.CUSTOM -> customIntervalUnit
   }
 
-  val step1Valid = name.trim().isNotEmpty() && resolvedProvider.isNotEmpty()
-  val step2Valid = parsedAmountCents > 0L && (itemType == DmzItemType.BILL || (parsedPaymentCount >= 1 && !aprInvalid))
+  val step1Valid = name.trim().isNotEmpty() &&
+    (itemType == DmzItemType.BILL || resolvedProvider.isNotEmpty())
+  val step2Valid = parsedAmountCents > 0L && (itemType == DmzItemType.BILL || parsedPaymentCount >= 1)
   val step3Valid = resolvedIntervalCount >= 1
   val step4Valid = selectedAccount != null
 
@@ -308,10 +292,10 @@ fun RecurringWizardOverlay(
                 subtitle = stringResource(R.string.wizard_type_bill_sub),
                 selected = itemType == DmzItemType.BILL,
                 onClick = {
+                  val previous = itemType
                   itemType = DmzItemType.BILL
-                  if (!isCustomProvider && selectedProviderChip == "Amazon") {
-                    selectedProviderChip = "Bill"
-                  }
+                  providerState = DmzWizardRules.onUserModeSwitchProvider(previous, DmzItemType.BILL, providerState)
+                  scheduleState = DmzWizardRules.onTypeSwitchedSchedule(scheduleState, DmzItemType.BILL, today)
                 },
                 modifier = Modifier
                   .weight(1f)
@@ -322,10 +306,10 @@ fun RecurringWizardOverlay(
                 subtitle = stringResource(R.string.wizard_type_bnpl_sub),
                 selected = itemType == DmzItemType.BNPL,
                 onClick = {
+                  val previous = itemType
                   itemType = DmzItemType.BNPL
-                  if (!isCustomProvider && selectedProviderChip == "Bill") {
-                    selectedProviderChip = "Amazon"
-                  }
+                  providerState = DmzWizardRules.onUserModeSwitchProvider(previous, DmzItemType.BNPL, providerState)
+                  scheduleState = DmzWizardRules.onTypeSwitchedSchedule(scheduleState, DmzItemType.BNPL, today)
                 },
                 modifier = Modifier
                   .weight(1f)
@@ -353,42 +337,68 @@ fun RecurringWizardOverlay(
                 .testTag("wizard_name_input"),
             )
 
-            // Provider chips
+            // Provider selector: BNPL shows BNPL-only chips + Custom; Bill hides BNPL-only chips
+            val visibleChips = DmzWizardRules.visibleProviderChips(itemType)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               Text(
                 text = stringResource(R.string.wizard_provider_label),
                 style = MaterialTheme.typography.labelLarge,
                 color = tokens.textSecondary,
               )
-              FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                presetProviders.forEach { provider ->
-                  val selected = !isCustomProvider && selectedProviderChip == provider
+              if (visibleChips.isNotEmpty()) {
+                FlowRow(
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  visibleChips.forEach { provider ->
+                    val selected = !providerState.isCustom && providerState.selectedPreset == provider
+                    WizardChoiceChip(
+                      label = provider,
+                      selected = selected,
+                      onClick = {
+                        providerState = providerState.copy(
+                          selectedPreset = provider,
+                          isCustom = false,
+                        )
+                      },
+                      modifier = Modifier.testTag("wizard_provider_${provider.lowercase()}"),
+                    )
+                  }
                   WizardChoiceChip(
-                    label = provider,
-                    selected = selected,
+                    label = stringResource(R.string.wizard_cadence_custom),
+                    selected = providerState.isCustom,
                     onClick = {
-                      isCustomProvider = false
-                      selectedProviderChip = provider
+                      providerState = providerState.copy(isCustom = true)
                     },
-                    modifier = Modifier.testTag("wizard_provider_${provider.lowercase()}"),
+                    modifier = Modifier.testTag("wizard_provider_custom"),
                   )
                 }
-                WizardChoiceChip(
-                  label = stringResource(R.string.wizard_cadence_custom),
-                  selected = isCustomProvider,
-                  onClick = { isCustomProvider = true },
-                  modifier = Modifier.testTag("wizard_provider_custom"),
-                )
-              }
 
-              if (isCustomProvider) {
+                if (providerState.isCustom) {
+                  OutlinedTextField(
+                    value = providerState.customText,
+                    onValueChange = { providerState = providerState.copy(customText = it) },
+                    label = { Text(stringResource(R.string.wizard_provider_custom_label)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    shape = tokens.smallShape,
+                    colors = OutlinedTextFieldDefaults.colors(
+                      focusedBorderColor = cs.primary,
+                      unfocusedBorderColor = cs.outline,
+                      focusedContainerColor = cs.surfaceContainer,
+                      unfocusedContainerColor = cs.surfaceContainer,
+                    ),
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .testTag("wizard_custom_provider_input"),
+                  )
+                }
+              } else {
                 OutlinedTextField(
-                  value = customProviderText,
-                  onValueChange = { customProviderText = it },
-                  label = { Text(stringResource(R.string.wizard_provider_custom_label)) },
+                  value = providerState.customText,
+                  onValueChange = { providerState = providerState.copy(isCustom = true, customText = it) },
+                  label = { Text(stringResource(R.string.wizard_provider_bill_label)) },
+                  placeholder = { Text(stringResource(R.string.wizard_provider_bill_hint), color = tokens.textTertiary) },
                   singleLine = true,
                   keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                   shape = tokens.smallShape,
@@ -400,7 +410,7 @@ fun RecurringWizardOverlay(
                   ),
                   modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("wizard_custom_provider_input"),
+                    .testTag("wizard_bill_provider_input"),
                 )
               }
             }
@@ -534,61 +544,46 @@ fun RecurringWizardOverlay(
                 }
               }
 
-              // Has Interest toggle + optional APR %
+              // Simple "Has interest?" toggle (no numeric APR/APY input)
               Surface(
                 shape = tokens.cardShape,
                 color = tokens.cardColor,
                 border = if (hasInterest) BorderStroke(1.dp, tokens.statusAmber.copy(alpha = 0.7f)) else tokens.cardBorder(),
                 modifier = Modifier.fillMaxWidth(),
               ) {
-                Column(
-                  modifier = Modifier.padding(14.dp),
-                  verticalArrangement = Arrangement.spacedBy(10.dp),
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                  Column(
+                    modifier = Modifier
+                      .weight(1f)
+                      .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                   ) {
                     Text(
                       text = stringResource(R.string.wizard_has_interest),
-                      style = MaterialTheme.typography.titleSmall,
+                      style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                       color = cs.onSurface,
                     )
-                    Switch(
-                      checked = hasInterest,
-                      onCheckedChange = { hasInterest = it },
-                      colors = SwitchDefaults.colors(
-                        checkedThumbColor = cs.onPrimary,
-                        checkedTrackColor = tokens.statusAmber,
-                      ),
-                      modifier = Modifier.testTag("wizard_has_interest_switch"),
+                    Text(
+                      text = stringResource(R.string.wizard_has_interest_sub),
+                      style = MaterialTheme.typography.bodySmall,
+                      color = tokens.textSecondary,
                     )
                   }
-                  if (hasInterest) {
-                    OutlinedTextField(
-                      value = aprInput,
-                      onValueChange = { raw ->
-                        aprInput = raw.filter { it.isDigit() || it == '.' }
-                      },
-                      label = { Text(stringResource(R.string.wizard_apr_label)) },
-                      placeholder = { Text("29.9", color = tokens.textTertiary) },
-                      suffix = { Text("%", color = tokens.textSecondary) },
-                      isError = aprInvalid,
-                      singleLine = true,
-                      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                      shape = tokens.smallShape,
-                      colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = tokens.statusAmber,
-                        unfocusedBorderColor = cs.outline,
-                        focusedContainerColor = cs.surfaceContainer,
-                        unfocusedContainerColor = cs.surfaceContainer,
-                      ),
-                      modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("wizard_apr_input"),
-                    )
-                  }
+                  Switch(
+                    checked = hasInterest,
+                    onCheckedChange = { hasInterest = it },
+                    colors = SwitchDefaults.colors(
+                      checkedThumbColor = cs.onPrimary,
+                      checkedTrackColor = tokens.statusAmber,
+                    ),
+                    modifier = Modifier.testTag("wizard_has_interest_switch"),
+                  )
                 }
               }
             }
@@ -614,31 +609,39 @@ fun RecurringWizardOverlay(
               ) {
                 WizardChoiceChip(
                   label = stringResource(R.string.wizard_cadence_weekly),
-                  selected = cadencePreset == WizardCadencePreset.WEEKLY,
-                  onClick = { cadencePreset = WizardCadencePreset.WEEKLY },
+                  selected = scheduleState.cadencePreset == DmzCadencePreset.WEEKLY,
+                  onClick = {
+                    scheduleState = DmzWizardRules.onCadenceTapped(scheduleState, itemType, DmzCadencePreset.WEEKLY, today)
+                  },
                   modifier = Modifier.testTag("wizard_cadence_weekly"),
                 )
                 WizardChoiceChip(
                   label = stringResource(R.string.wizard_cadence_biweekly),
-                  selected = cadencePreset == WizardCadencePreset.BIWEEKLY,
-                  onClick = { cadencePreset = WizardCadencePreset.BIWEEKLY },
+                  selected = scheduleState.cadencePreset == DmzCadencePreset.BIWEEKLY,
+                  onClick = {
+                    scheduleState = DmzWizardRules.onCadenceTapped(scheduleState, itemType, DmzCadencePreset.BIWEEKLY, today)
+                  },
                   modifier = Modifier.testTag("wizard_cadence_biweekly"),
                 )
                 WizardChoiceChip(
                   label = stringResource(R.string.wizard_cadence_monthly),
-                  selected = cadencePreset == WizardCadencePreset.MONTHLY,
-                  onClick = { cadencePreset = WizardCadencePreset.MONTHLY },
+                  selected = scheduleState.cadencePreset == DmzCadencePreset.MONTHLY,
+                  onClick = {
+                    scheduleState = DmzWizardRules.onCadenceTapped(scheduleState, itemType, DmzCadencePreset.MONTHLY, today)
+                  },
                   modifier = Modifier.testTag("wizard_cadence_monthly"),
                 )
                 WizardChoiceChip(
                   label = stringResource(R.string.wizard_cadence_custom),
-                  selected = cadencePreset == WizardCadencePreset.CUSTOM,
-                  onClick = { cadencePreset = WizardCadencePreset.CUSTOM },
+                  selected = scheduleState.cadencePreset == DmzCadencePreset.CUSTOM,
+                  onClick = {
+                    scheduleState = DmzWizardRules.onCadenceTapped(scheduleState, itemType, DmzCadencePreset.CUSTOM, today)
+                  },
                   modifier = Modifier.testTag("wizard_cadence_custom"),
                 )
               }
 
-              if (cadencePreset == WizardCadencePreset.CUSTOM) {
+              if (scheduleState.cadencePreset == DmzCadencePreset.CUSTOM) {
                 Row(
                   modifier = Modifier.fillMaxWidth(),
                   verticalAlignment = Alignment.CenterVertically,
@@ -719,7 +722,7 @@ fun RecurringWizardOverlay(
                       modifier = Modifier.size(18.dp),
                     )
                     Text(
-                      text = nextDueDate.format(wizardDateFormatter),
+                      text = scheduleState.firstDueDate.format(wizardDateFormatter),
                       style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                       color = cs.onSurface,
                     )
@@ -739,7 +742,7 @@ fun RecurringWizardOverlay(
                 itemType,
                 parsedAmountCents,
                 parsedPaymentCount,
-                nextDueDate,
+                scheduleState.firstDueDate,
                 resolvedIntervalCount,
                 resolvedIntervalUnit,
               ) {
@@ -747,7 +750,7 @@ fun RecurringWizardOverlay(
                   type = itemType,
                   amountCents = parsedAmountCents,
                   paymentCount = parsedPaymentCount.coerceAtLeast(1),
-                  firstDueDate = nextDueDate,
+                  firstDueDate = scheduleState.firstDueDate,
                   intervalCount = resolvedIntervalCount,
                   intervalUnit = resolvedIntervalUnit,
                 )
@@ -889,28 +892,37 @@ fun RecurringWizardOverlay(
                   )
                 }
                 val cadenceStr = DmzEngine.formatCadenceLabel(resolvedIntervalCount, resolvedIntervalUnit)
+                val payFirstStagedDate = DmzWizardRules.stagedStartDateForPayFirst(
+                  state = scheduleState,
+                  intervalCount = resolvedIntervalCount.coerceAtLeast(1),
+                  intervalUnit = resolvedIntervalUnit,
+                  today = today,
+                )
                 val detailLine = if (itemType == DmzItemType.BNPL && split != null) {
-                  "$parsedPaymentCount payments (${CurrencyFormatter.formatCad(split.baseAmountCents)}) · $cadenceStr · Starts ${nextDueDate.format(wizardDateFormatter)}"
+                  val splitSummary = when {
+                    parsedPaymentCount <= 1 -> "1 payment (${CurrencyFormatter.formatCad(split.finalAmountCents)})"
+                    split.baseAmountCents == split.finalAmountCents ->
+                      "$parsedPaymentCount × ${CurrencyFormatter.formatCad(split.baseAmountCents)}"
+                    else ->
+                      "${parsedPaymentCount - 1} × ${CurrencyFormatter.formatCad(split.baseAmountCents)} + final ${CurrencyFormatter.formatCad(split.finalAmountCents)}"
+                  }
+                  val startSummary = when {
+                    scheduleState.payFirstNow && parsedPaymentCount > 1 ->
+                      "#1 today · DMZ ${payFirstStagedDate.format(wizardDateFormatter)}"
+                    scheduleState.payFirstNow -> "Logs today"
+                    else -> "Starts ${scheduleState.firstDueDate.format(wizardDateFormatter)}"
+                  }
+                  "$splitSummary · $cadenceStr · $startSummary"
                 } else {
-                  "Static Bill · $cadenceStr · Starts ${nextDueDate.format(wizardDateFormatter)}"
+                  "Static Bill · $cadenceStr · Starts ${scheduleState.firstDueDate.format(wizardDateFormatter)}"
                 }
                 Text(
                   text = detailLine,
                   style = MaterialTheme.typography.bodySmall,
                   color = tokens.textSecondary,
                 )
-                DmzEngine.formatAprBadge(hasInterest, parsedApr)?.let { badge ->
-                  Text(
-                    text = badge,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                      color = tokens.statusAmberOnBg,
-                      fontWeight = FontWeight.Bold,
-                    ),
-                    modifier = Modifier
-                      .clip(tokens.smallShape)
-                      .background(tokens.statusAmberBg)
-                      .padding(horizontal = 8.dp, vertical = 3.dp),
-                  )
+                if (itemType == DmzItemType.BNPL && hasInterest) {
+                  DmzInterestPill(modifier = Modifier.testTag("wizard_interest_pill"))
                 }
               }
             }
@@ -947,22 +959,21 @@ fun RecurringWizardOverlay(
               )
             }
 
-            // BNPL quarantine choice
+            // BNPL DMZ staging choice
             if (itemType == DmzItemType.BNPL && split != null) {
               val firstAmt = if (parsedPaymentCount == 1) split.finalAmountCents else split.baseAmountCents
-              val steppedDate = DmzEngine.advanceDate(
-                anchorDate = nextDueDate,
-                currentDate = nextDueDate,
+              val steppedDate = DmzWizardRules.stagedStartDateForPayFirst(
+                state = scheduleState,
                 intervalCount = resolvedIntervalCount.coerceAtLeast(1),
                 intervalUnit = resolvedIntervalUnit,
-                steps = 1,
+                today = today,
               )
               val payNowSub = if (parsedPaymentCount <= 1) {
-                "Logs ${CurrencyFormatter.formatCad(firstAmt)} to History today · Nothing left to quarantine"
+                "Logs ${CurrencyFormatter.formatCad(firstAmt)} to History today · Nothing left to stage in DMZ"
               } else {
-                "Logs ${CurrencyFormatter.formatCad(firstAmt)} to History today · Quarantines ${parsedPaymentCount - 1} starting ${steppedDate.format(wizardDateFormatter)}"
+                "Logs ${CurrencyFormatter.formatCad(firstAmt)} to History today · Stages remaining ${parsedPaymentCount - 1} in DMZ starting ${steppedDate.format(wizardDateFormatter)}"
               }
-              val straightSub = "No History entry · Quarantines all $parsedPaymentCount starting ${nextDueDate.format(wizardDateFormatter)}"
+              val straightSub = "No History entry · Stages all $parsedPaymentCount in DMZ starting ${scheduleState.firstDueDate.format(wizardDateFormatter)}"
 
               Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -973,15 +984,19 @@ fun RecurringWizardOverlay(
                 WizardOptionCard(
                   title = stringResource(R.string.wizard_bnpl_pay_first),
                   subtitle = payNowSub,
-                  selected = payFirstNow,
-                  onClick = { payFirstNow = true },
+                  selected = scheduleState.payFirstNow,
+                  onClick = {
+                    scheduleState = DmzWizardRules.onManualPayModeSelected(scheduleState, payFirstNow = true)
+                  },
                   modifier = Modifier.testTag("wizard_mode_pay_first"),
                 )
                 WizardOptionCard(
                   title = stringResource(R.string.wizard_bnpl_straight),
                   subtitle = straightSub,
-                  selected = !payFirstNow,
-                  onClick = { payFirstNow = false },
+                  selected = !scheduleState.payFirstNow,
+                  onClick = {
+                    scheduleState = DmzWizardRules.onManualPayModeSelected(scheduleState, payFirstNow = false)
+                  },
                   modifier = Modifier.testTag("wizard_mode_straight"),
                 )
               }
@@ -1015,6 +1030,7 @@ fun RecurringWizardOverlay(
             if (step < 4) {
               step += 1
             } else {
+              val submissionDate = DmzWizardRules.effectiveFirstDueDate(scheduleState, itemType, today)
               onSave(
                 RecurringWizardSubmission(
                   type = itemType,
@@ -1023,13 +1039,12 @@ fun RecurringWizardOverlay(
                   amountCents = parsedAmountCents,
                   paymentCount = if (itemType == DmzItemType.BNPL) parsedPaymentCount.coerceAtLeast(1) else 1,
                   hasInterest = itemType == DmzItemType.BNPL && hasInterest,
-                  aprPercent = if (itemType == DmzItemType.BNPL && hasInterest) parsedApr else null,
-                  firstDueDate = nextDueDate,
+                  firstDueDate = submissionDate,
                   intervalCount = resolvedIntervalCount.coerceAtLeast(1),
                   intervalUnit = resolvedIntervalUnit,
                   accountId = selectedAccount?.id.orEmpty(),
                   categoryId = resolvedCatId(scopedCategories, categoryId),
-                  payFirstNow = itemType == DmzItemType.BNPL && payFirstNow,
+                  payFirstNow = itemType == DmzItemType.BNPL && scheduleState.payFirstNow,
                 ),
               )
             }
@@ -1060,8 +1075,10 @@ fun RecurringWizardOverlay(
 
   if (showDatePicker) {
     EntryDatePickerDialog(
-      initialDate = nextDueDate,
-      onDateSelected = { nextDueDate = it },
+      initialDate = scheduleState.firstDueDate,
+      onDateSelected = { picked ->
+        scheduleState = DmzWizardRules.onManualDateSelected(scheduleState, picked)
+      },
       onDismiss = { showDatePicker = false },
     )
   }

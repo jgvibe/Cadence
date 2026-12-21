@@ -364,6 +364,9 @@ private fun CadenceApp(
                 onPushBack = viewModel::pushBackDmzItem,
                 onSaveEdit = viewModel::updateDmzItem,
                 onDelete = viewModel::deleteDmzItem,
+                onSelectSubTab = viewModel::selectDmzSubTab,
+                onAddTally = viewModel::addTallyEntry,
+                onUndoTally = viewModel::undoLastTallyEntry,
                 onSheetOpenChange = { dmzSheetOpen = it },
                 modifier = Modifier.fillMaxSize(),
               )

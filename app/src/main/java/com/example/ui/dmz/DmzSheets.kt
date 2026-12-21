@@ -61,6 +61,7 @@ import com.example.R
 import com.example.domain.BudgetEntryRules
 import com.example.domain.DmzEngine
 import com.example.domain.DmzPaymentResult
+import com.example.domain.DmzWizardRules
 import com.example.model.Account
 import com.example.model.AccountRole
 import com.example.model.Category
@@ -127,13 +128,23 @@ fun DmzPayAndLogSheet(
         color = cs.onSurface,
       )
 
-      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        val countSuffix = if (item.isBnpl && item.remainingCount != null) " [${item.remainingCount}]" else ""
-        Text(
-          text = "${item.provider} · ${item.name}$countSuffix",
-          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-          color = cs.onSurface,
-        )
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = "${item.provider} · ${item.name}",
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = cs.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+          )
+          if (item.isBnpl && item.remainingCount != null) {
+            DmzRemainingCountPill(remainingCount = item.remainingCount)
+          }
+        }
         Text(
           text = "$accountName · $categoryLabel · Logs to History today",
           style = MaterialTheme.typography.bodySmall,
@@ -199,7 +210,7 @@ fun DmzPayAndLogSheet(
           is DmzPaymentResult.Updated -> {
             val u = previewResult.updatedItem
             if (u.isBnpl) {
-              "Next: ${CurrencyFormatter.formatCad(u.currentDueAmountCents)} on ${u.nextDueDate.format(sheetDateFormatter)} · [${u.remainingCount}] left (${CurrencyFormatter.formatCad(u.remainingTotalCents ?: 0L)})"
+              "Next: ${CurrencyFormatter.formatCad(u.currentDueAmountCents)} on ${u.nextDueDate.format(sheetDateFormatter)} · ${u.remainingCount} left (${CurrencyFormatter.formatCad(u.remainingTotalCents ?: 0L)})"
             } else {
               "Next: ${CurrencyFormatter.formatCad(u.currentDueAmountCents)} on ${u.nextDueDate.format(sheetDateFormatter)}"
             }
@@ -308,13 +319,6 @@ fun DmzEditItemSheet(
     )
   }
   var hasInterest by remember(item.id) { mutableStateOf(item.hasInterest) }
-  var aprInput by remember(item.id) {
-    mutableStateOf(
-      item.aprPercent?.let {
-        if (it % 1.0 == 0.0) it.toLong().toString() else it.toString()
-      }.orEmpty(),
-    )
-  }
 
   var showDatePicker by remember { mutableStateOf(false) }
   var showAccountSheet by remember { mutableStateOf(false) }
@@ -326,16 +330,14 @@ fun DmzEditItemSheet(
   val parsedStacked = (stackedCountInput.toIntOrNull() ?: 1).coerceAtLeast(1)
   val parsedRemCount = remainingCountInput.toIntOrNull() ?: 0
   val parsedRemTotal = CurrencyFormatter.parseCadToCents(remainingTotalInput) ?: 0L
-  val parsedApr = if (hasInterest && aprInput.isNotBlank()) aprInput.trim().toDoubleOrNull() else null
-  val aprInvalid = hasInterest && aprInput.isNotBlank() && (parsedApr == null || parsedApr < 0.0 || !parsedApr.isFinite())
 
   val isValid = name.trim().isNotEmpty() &&
-    provider.trim().isNotEmpty() &&
+    (type == DmzItemType.BILL || provider.trim().isNotEmpty()) &&
     selectedAccount != null &&
     parsedInterval >= 1 &&
     parsedBase > 0L &&
     parsedCurrentDue > 0L &&
-    (type == DmzItemType.BILL || (parsedRemCount >= 1 && parsedRemTotal > 0L && !aprInvalid))
+    (type == DmzItemType.BILL || (parsedRemCount >= 1 && parsedRemTotal > 0L))
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -388,7 +390,11 @@ fun DmzEditItemSheet(
                 .weight(1f)
                 .minimumInteractiveComponentSize()
                 .clip(tokens.chipShape)
-                .clickable { type = t },
+                .clickable {
+                  val previous = type
+                  type = t
+                  provider = DmzWizardRules.onUserModeSwitchRawProvider(previous, t, provider)
+                },
             ) {
               Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
                 Text(
@@ -635,7 +641,7 @@ fun DmzEditItemSheet(
           }
         }
 
-        // Interest toggle + APR
+        // Simple "Has interest?" toggle (no numeric APR input)
         if (type == DmzItemType.BNPL) {
           HorizontalDivider(color = tokens.dividerColor)
           Row(
@@ -643,11 +649,23 @@ fun DmzEditItemSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text(
-              text = stringResource(R.string.wizard_has_interest),
-              style = MaterialTheme.typography.titleSmall,
-              color = cs.onSurface,
-            )
+            Column(
+              modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = stringResource(R.string.wizard_has_interest),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = cs.onSurface,
+              )
+              Text(
+                text = stringResource(R.string.wizard_has_interest_sub),
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.textSecondary,
+              )
+            }
             Switch(
               checked = hasInterest,
               onCheckedChange = { hasInterest = it },
@@ -655,19 +673,7 @@ fun DmzEditItemSheet(
                 checkedThumbColor = cs.onPrimary,
                 checkedTrackColor = tokens.statusAmber,
               ),
-            )
-          }
-          if (hasInterest) {
-            OutlinedTextField(
-              value = aprInput,
-              onValueChange = { raw -> aprInput = raw.filter { it.isDigit() || it == '.' } },
-              label = { Text(stringResource(R.string.wizard_apr_label)) },
-              suffix = { Text("%") },
-              isError = aprInvalid,
-              singleLine = true,
-              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-              shape = tokens.smallShape,
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier.testTag("dmz_edit_has_interest_switch"),
             )
           }
         }
@@ -696,7 +702,7 @@ fun DmzEditItemSheet(
             val updated = item.copy(
               type = type,
               name = name.trim(),
-              provider = provider.trim(),
+              provider = if (type == DmzItemType.BILL) provider.trim().ifEmpty { "Bill" } else provider.trim(),
               accountId = selectedAccount!!.id,
               categoryId = categoryId?.takeIf { id -> scopedCategories.any { it.id == id } }
                 ?: BudgetEntryRules.defaultCategoryId(allCategories, accountRole, TransactionType.EXPENSE),
@@ -710,7 +716,6 @@ fun DmzEditItemSheet(
               remainingCount = if (type == DmzItemType.BNPL) parsedRemCount.coerceAtLeast(1) else null,
               remainingTotalCents = if (type == DmzItemType.BNPL) parsedRemTotal.coerceAtLeast(parsedCurrentDue) else null,
               hasInterest = type == DmzItemType.BNPL && hasInterest,
-              aprPercent = if (type == DmzItemType.BNPL && hasInterest) parsedApr else null,
             )
             onSave(updated)
           },

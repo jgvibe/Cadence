@@ -27,6 +27,8 @@ import com.example.domain.HistoryViewMode
 import com.example.domain.MonthRolloverSummary
 import com.example.domain.SaveTransactionResult
 import com.example.domain.SettingsManager
+import com.example.domain.TallyEngine
+import com.example.domain.TallySnapshot
 import com.example.model.AccentPreset
 import com.example.model.Account
 import com.example.model.AccountRole
@@ -37,6 +39,7 @@ import com.example.model.Category
 import com.example.model.CornerStyle
 import com.example.model.DmzItem
 import com.example.model.DmzItemType
+import com.example.model.DmzSubTab
 import com.example.model.FavoriteEntry
 import com.example.model.NeedsBudgetSummary
 import com.example.model.ThemeMode
@@ -214,10 +217,12 @@ sealed interface BudgetUiState {
     val openFavoritesRequestId: Long = 0L,
     // The DMZ quarantined recurring & BNPL state
     val isRecurringWizardOpen: Boolean = false,
+    val dmzSubTab: DmzSubTab = DmzSubTab.BILLS,
     val dmzSortedItems: List<DmzItem> = emptyList(),
     val dmzDueThisMonthCents: Long = 0L,
     val dmzTotalBnplRemainingCents: Long = 0L,
     val hasDmzDueOrOverdue: Boolean = false,
+    val tallySnapshot: TallySnapshot = TallySnapshot("", "", 0L, 0, emptyList()),
   ) : BudgetUiState {
     val isCombinedSelected: Boolean
       get() = selectedPillId == COMBINED_PILL_ID
@@ -365,6 +370,7 @@ class BudgetViewModel(
           dmzDueThisMonthCents = DmzEngine.calculateDueThisMonthCents(state.data.dmzItems, today),
           dmzTotalBnplRemainingCents = DmzEngine.calculateTotalBnplRemainingCents(state.data.dmzItems),
           hasDmzDueOrOverdue = DmzEngine.hasDueTodayOrOverdue(state.data.dmzItems, today),
+          tallySnapshot = TallyEngine.buildSnapshot(state.data.tallyEntries, YearMonth.from(today)),
         )
         maybeAttachRolloverDialog(refreshedDmz)
       } else {
@@ -592,6 +598,7 @@ class BudgetViewModel(
     val dmzDueThisMonth = DmzEngine.calculateDueThisMonthCents(data.dmzItems, today)
     val dmzBnplRemaining = DmzEngine.calculateTotalBnplRemainingCents(data.dmzItems)
     val hasDmzAlert = DmzEngine.hasDueTodayOrOverdue(data.dmzItems, today)
+    val tallySnapshot = TallyEngine.buildSnapshot(data.tallyEntries, YearMonth.from(today))
 
     return BudgetUiState.Main(
       data = data,
@@ -628,10 +635,12 @@ class BudgetViewModel(
       briefSnapshot = snapshot,
       openFavoritesRequestId = previous?.openFavoritesRequestId ?: 0L,
       isRecurringWizardOpen = overrideIsRecurringWizardOpen,
+      dmzSubTab = previous?.dmzSubTab ?: DmzSubTab.BILLS,
       dmzSortedItems = dmzSorted,
       dmzDueThisMonthCents = dmzDueThisMonth,
       dmzTotalBnplRemainingCents = dmzBnplRemaining,
       hasDmzDueOrOverdue = hasDmzAlert,
+      tallySnapshot = tallySnapshot,
     )
   }
 
@@ -2081,7 +2090,6 @@ class BudgetViewModel(
       intervalCount = submission.intervalCount,
       intervalUnit = submission.intervalUnit,
       hasInterest = submission.hasInterest,
-      aprPercent = submission.aprPercent,
       payFirstNow = submission.payFirstNow,
     )
 
@@ -2117,8 +2125,8 @@ class BudgetViewModel(
           return
         }
         is SaveTransactionResult.Success -> {
-          val updatedDmz = if (plan.quarantinedItem != null) {
-            txResult.updatedData.dmzItems + plan.quarantinedItem
+          val updatedDmz = if (plan.stagedItem != null) {
+            txResult.updatedData.dmzItems + plan.stagedItem
           } else {
             txResult.updatedData.dmzItems
           }
@@ -2141,8 +2149,8 @@ class BudgetViewModel(
             )
             is EntryWarning.None -> EntrySnackbarEvent.Info(
               id = ++snackbarCounter,
-              message = if (plan.quarantinedItem != null) {
-                "Logged #1 (${CurrencyFormatter.formatCad(firstPayment)}) · ${plan.quarantinedItem.remainingCount} quarantined"
+              message = if (plan.stagedItem != null) {
+                "Logged #1 (${CurrencyFormatter.formatCad(firstPayment)}) · ${plan.stagedItem.remainingCount} staged in DMZ"
               } else {
                 "Logged ${submission.name} (${CurrencyFormatter.formatCad(firstPayment)})"
               },
@@ -2169,8 +2177,8 @@ class BudgetViewModel(
       }
     }
 
-    // Straight quarantine (no History write)
-    val newItem = plan.quarantinedItem ?: return
+    // Send straight to DMZ (no History write)
+    val newItem = plan.stagedItem ?: return
     val updatedData = current.data.copy(dmzItems = current.data.dmzItems + newItem)
     cachedData = updatedData
     _uiState.value = buildMainState(
@@ -2324,6 +2332,42 @@ class BudgetViewModel(
       updatedData = updatedData,
       previous = current,
       snackbar = EntrySnackbarEvent.Deleted(id = ++snackbarCounter),
+    )
+  }
+
+  // --- The DMZ Isolated Monthly Tallies Actions ---
+
+  fun selectDmzSubTab(subTab: DmzSubTab) {
+    _uiState.update { state ->
+      if (state is BudgetUiState.Main) state.copy(dmzSubTab = subTab) else state
+    }
+  }
+
+  fun addTallyEntry(amountCents: Long) {
+    val current = _uiState.value as? BudgetUiState.Main ?: return
+    if (amountCents <= 0L) return
+    val updatedEntries = TallyEngine.addEntry(
+      entries = current.data.tallyEntries,
+      amountCents = amountCents,
+      currentYearMonth = YearMonth.now(),
+    )
+    if (updatedEntries === current.data.tallyEntries) return
+    persistAndRefresh(
+      updatedData = current.data.copy(tallyEntries = updatedEntries),
+      previous = current,
+    )
+  }
+
+  fun undoLastTallyEntry() {
+    val current = _uiState.value as? BudgetUiState.Main ?: return
+    val updatedEntries = TallyEngine.undoLastInMonth(
+      entries = current.data.tallyEntries,
+      currentYearMonth = YearMonth.now(),
+    )
+    if (updatedEntries.size == current.data.tallyEntries.size) return
+    persistAndRefresh(
+      updatedData = current.data.copy(tallyEntries = updatedEntries),
+      previous = current,
     )
   }
 

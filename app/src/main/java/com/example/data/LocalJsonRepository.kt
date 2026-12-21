@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import com.example.domain.BudgetMathCalculator
+import com.example.domain.TallyEngine
 import com.example.model.AccentPreset
 import com.example.model.Account
 import com.example.model.AccountRole
@@ -17,6 +18,7 @@ import com.example.model.DmzItem
 import com.example.model.DmzItemType
 import com.example.model.FavoriteEntry
 import com.example.model.StarterCategories
+import com.example.model.TallyEntry
 import com.example.model.ThemeMode
 import com.example.model.Transaction
 import com.example.model.TransactionType
@@ -234,7 +236,21 @@ class LocalJsonRepository(
               if (item.remainingCount != null) put("remainingCount", item.remainingCount) else put("remainingCount", JSONObject.NULL)
               if (item.remainingTotalCents != null) put("remainingTotalCents", item.remainingTotalCents) else put("remainingTotalCents", JSONObject.NULL)
               put("hasInterest", item.hasInterest)
-              if (item.aprPercent != null) put("aprPercent", item.aprPercent) else put("aprPercent", JSONObject.NULL)
+            },
+          )
+        }
+      },
+    )
+    put(
+      "tallyEntries",
+      JSONArray().apply {
+        data.tallyEntries.forEach { entry ->
+          put(
+            JSONObject().apply {
+              put("id", entry.id)
+              put("yearMonth", entry.yearMonth)
+              put("amountCents", entry.amountCents)
+              put("timestampEpochMillis", entry.timestampEpochMillis)
             },
           )
         }
@@ -344,6 +360,7 @@ class LocalJsonRepository(
     }
 
     val dmzItems = decodeDmzItemsLenient(root.optJSONArray("dmzItems"))
+    val tallyEntries = decodeTallyEntriesLenient(root.optJSONArray("tallyEntries"))
 
     return BudgetData(
       accounts = accounts,
@@ -352,7 +369,31 @@ class LocalJsonRepository(
       settings = settings,
       favorites = favorites.sortedBy { it.sortOrder },
       dmzItems = dmzItems,
+      tallyEntries = tallyEntries,
     )
+  }
+
+  private fun decodeTallyEntriesLenient(array: JSONArray?): List<TallyEntry> {
+    if (array == null) return emptyList()
+    val entries = mutableListOf<TallyEntry>()
+    for (i in 0 until array.length()) {
+      val obj = array.optJSONObject(i) ?: continue
+      val id = obj.optString("id", "").trim()
+      val yearMonth = obj.optString("yearMonth", "").trim()
+      if (id.isEmpty() || TallyEngine.parseYearMonthKey(yearMonth) == null) continue
+      val amountCents = obj.optLong("amountCents", 0L)
+      if (amountCents <= 0L) continue
+      val timestampEpochMillis = obj.optLong("timestampEpochMillis", 0L)
+      entries.add(
+        TallyEntry(
+          id = id,
+          yearMonth = yearMonth,
+          amountCents = amountCents,
+          timestampEpochMillis = timestampEpochMillis,
+        ),
+      )
+    }
+    return entries
   }
 
   private fun decodeDmzItemsLenient(array: JSONArray?): List<DmzItem> {
@@ -398,12 +439,7 @@ class LocalJsonRepository(
       } else {
         null
       }
-      val hasInterest = obj.optBoolean("hasInterest", false)
-      val aprPercent = if (hasInterest && obj.has("aprPercent") && !obj.isNull("aprPercent")) {
-        runCatching { obj.getDouble("aprPercent") }.getOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
-      } else {
-        null
-      }
+      val hasInterest = decodeLegacyHasInterest(obj, type)
 
       items.add(
         DmzItem(
@@ -423,7 +459,6 @@ class LocalJsonRepository(
           remainingCount = remainingCount,
           remainingTotalCents = remainingTotalCents,
           hasInterest = hasInterest,
-          aprPercent = aprPercent,
         ),
       )
     }
@@ -751,13 +786,7 @@ class LocalJsonRepository(
         } else {
           null
         }
-        val hasInterest = obj.optBoolean("hasInterest", false)
-        val aprPercent = if (hasInterest && obj.has("aprPercent") && !obj.isNull("aprPercent")) {
-          runCatching { obj.getDouble("aprPercent") }.getOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
-            ?: return BackupValidationResult.Invalid("Invalid aprPercent for DMZ item '$name'.")
-        } else {
-          null
-        }
+        val hasInterest = decodeLegacyHasInterest(obj, type)
         dmzItems.add(
           DmzItem(
             id = id,
@@ -776,7 +805,41 @@ class LocalJsonRepository(
             remainingCount = remainingCount,
             remainingTotalCents = remainingTotalCents,
             hasInterest = hasInterest,
-            aprPercent = aprPercent,
+          ),
+        )
+      }
+    }
+
+    // Optional tallyEntries section (legacy backups omitting "tallyEntries" load cleanly as empty list)
+    val tallyEntries = mutableListOf<TallyEntry>()
+    if (root.has("tallyEntries") && !root.isNull("tallyEntries")) {
+      val tallyArray = root.optJSONArray("tallyEntries")
+        ?: return BackupValidationResult.Invalid("Invalid tally entries list.")
+      val tallyIds = mutableSetOf<String>()
+      for (i in 0 until tallyArray.length()) {
+        val obj = tallyArray.optJSONObject(i)
+          ?: return BackupValidationResult.Invalid("Invalid tally entry at index $i.")
+        val id = obj.optString("id", "").trim()
+        if (id.isEmpty() || !tallyIds.add(id)) {
+          return BackupValidationResult.Invalid("Invalid or duplicate tally entry id at index $i.")
+        }
+        val yearMonth = obj.optString("yearMonth", "").trim()
+        if (TallyEngine.parseYearMonthKey(yearMonth) == null) {
+          return BackupValidationResult.Invalid("Invalid yearMonth for tally entry '$id'.")
+        }
+        val amountCents = readStrictLong(obj, "amountCents")
+          ?: return BackupValidationResult.Invalid("Invalid amount for tally entry '$id'.")
+        if (amountCents <= 0L) {
+          return BackupValidationResult.Invalid("Tally entry '$id' must have a positive amount.")
+        }
+        val timestampEpochMillis = readStrictLong(obj, "timestampEpochMillis")
+          ?: return BackupValidationResult.Invalid("Invalid timestamp for tally entry '$id'.")
+        tallyEntries.add(
+          TallyEntry(
+            id = id,
+            yearMonth = yearMonth,
+            amountCents = amountCents,
+            timestampEpochMillis = timestampEpochMillis,
           ),
         )
       }
@@ -799,8 +862,27 @@ class LocalJsonRepository(
         ),
         favorites = favorites.sortedBy { it.sortOrder },
         dmzItems = dmzItems,
+        tallyEntries = tallyEntries,
       ),
     )
+  }
+
+  private fun decodeLegacyHasInterest(obj: JSONObject, type: DmzItemType): Boolean {
+    if (type != DmzItemType.BNPL) return false
+    if (obj.optBoolean("hasInterest", false)) return true
+    val legacyKeys = listOf("aprPercent", "apr", "apy")
+    for (key in legacyKeys) {
+      if (!obj.has(key) || obj.isNull(key)) continue
+      val parsed = when (val raw = obj.opt(key)) {
+        is Number -> raw.toDouble()
+        is String -> raw.trim().toDoubleOrNull()
+        else -> null
+      }
+      if (parsed != null && parsed.isFinite() && parsed > 0.0) {
+        return true
+      }
+    }
+    return false
   }
 
   private inline fun <reified T : Enum<T>> readOptionalEnum(

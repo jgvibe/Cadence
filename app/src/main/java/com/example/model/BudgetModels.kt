@@ -113,6 +113,7 @@ data class BudgetData(
   val settings: AppSettings,
   val favorites: List<FavoriteEntry> = emptyList(),
   val dmzItems: List<DmzItem> = emptyList(),
+  val tallyEntries: List<TallyEntry> = emptyList(),
 )
 
 data class NeedsBudgetSummary(

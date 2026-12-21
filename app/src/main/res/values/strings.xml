@@ -375,20 +375,21 @@
     <string name="widget_cd_add_transfer">Log account transfer</string>
     <string name="widget_cd_favorites">Open favorites</string>
 
-    <!-- The DMZ (Quarantined Recurring Payments & BNPL) -->
+    <!-- The DMZ (Staged Recurring Payments & BNPL) -->
     <string name="nav_dmz">The DMZ</string>
     <string name="dmz_title">The DMZ</string>
     <string name="dmz_due_this_month">DUE THIS MONTH</string>
     <string name="dmz_total_bnpl_remaining">Total BNPL Remaining</string>
     <string name="dmz_badge_late">LATE</string>
     <string name="dmz_badge_due_today">DUE TODAY</string>
+    <string name="dmz_remaining_count_pill">%1$d left</string>
     <string name="dmz_stacked_rolled_format">%1$dx Rolled</string>
     <string name="dmz_action_pay_log">PAY &amp; LOG</string>
     <string name="dmz_action_push_back">PUSH BACK</string>
     <string name="dmz_action_edit">Edit</string>
     <string name="dmz_action_delete">Delete</string>
-    <string name="dmz_empty_title">No quarantined items</string>
-    <string name="dmz_empty_subtitle">Use the recurring icon on the Numpad to add a bill or BNPL plan.</string>
+    <string name="dmz_empty_title">All clear in The DMZ</string>
+    <string name="dmz_empty_subtitle">Use the recurring icon on the Numpad to stage a bill or BNPL plan.</string>
     <string name="dmz_alert_pill">(!)</string>
     <string name="cd_dmz_alert_pill">View due or overdue items in The DMZ</string>
     <string name="cd_open_recurring_wizard">Add recurring bill or BNPL</string>
@@ -403,14 +404,16 @@
     <string name="wizard_name_label">Name</string>
     <string name="wizard_name_hint">e.g. Rent, Razer Mouse</string>
     <string name="wizard_provider_label">Provider</string>
+    <string name="wizard_provider_bill_label">Provider (optional)</string>
+    <string name="wizard_provider_bill_hint">e.g. Rogers, Hydro (defaults to Bill)</string>
     <string name="wizard_provider_custom_label">Custom Provider</string>
     <string name="wizard_step2_title_bill">Per-Bill Amount</string>
     <string name="wizard_step2_title_bnpl">Total &amp; Payments</string>
     <string name="wizard_amount_bill_label">Per-Bill Amount (CAD)</string>
-    <string name="wizard_amount_bnpl_label">Full Total (CAD)</string>
+    <string name="wizard_amount_bnpl_label">Total payable (incl. any interest)</string>
     <string name="wizard_payments_label">Payments</string>
-    <string name="wizard_has_interest">Has Interest</string>
-    <string name="wizard_apr_label">APR % (optional)</string>
+    <string name="wizard_has_interest">Has interest?</string>
+    <string name="wizard_has_interest_sub">Flags plan with 🔥 Interest for payoff priority</string>
     <string name="wizard_step3_title">Cadence &amp; Date</string>
     <string name="wizard_cadence_label">Cadence</string>
     <string name="wizard_cadence_weekly">Weekly</string>
@@ -419,15 +422,15 @@
     <string name="wizard_cadence_custom">Custom</string>
     <string name="wizard_next_due_label">Next Due Date</string>
     <string name="wizard_schedule_preview">Schedule Preview</string>
-    <string name="wizard_step4_title">Account &amp; Quarantine</string>
+    <string name="wizard_step4_title">Account &amp; DMZ</string>
     <string name="wizard_account_label">Account</string>
     <string name="wizard_category_label">Category</string>
     <string name="wizard_bnpl_mode_label">First Payment</string>
-    <string name="wizard_bnpl_pay_first">Pay #1 now &amp; quarantine rest</string>
-    <string name="wizard_bnpl_straight">Straight quarantine</string>
+    <string name="wizard_bnpl_pay_first">Pay #1 now &amp; stage rest in DMZ</string>
+    <string name="wizard_bnpl_straight">Send straight to DMZ</string>
     <string name="wizard_next">Next</string>
     <string name="wizard_back">Back</string>
-    <string name="wizard_save_bill">Save to The DMZ</string>
+    <string name="wizard_save_bill">Stage in The DMZ</string>
     <string name="wizard_save_bnpl">Confirm &amp; Save</string>
 
     <!-- DMZ Pay, Edit & Delete Sheets -->
@@ -439,4 +442,24 @@
     <string name="dmz_delete_title">Delete from The DMZ?</string>
     <string name="dmz_delete_body">Remove \"%1$s\"? Existing History entries will not be touched.</string>
     <string name="dmz_delete_confirm">Delete</string>
+
+    <!-- DMZ Sub-Navigation & Isolated Monthly Tallies -->
+    <string name="dmz_tab_bills">Bills</string>
+    <string name="dmz_tab_tallies">Tallies</string>
+    <string name="tallies_currency_usd">USD</string>
+    <string name="tallies_quick_add_1">+$1</string>
+    <string name="tallies_quick_add_5">+$5</string>
+    <string name="tallies_quick_add_10">+$10</string>
+    <string name="tallies_quick_add_custom">+ Custom</string>
+    <string name="tallies_undo">Undo</string>
+    <string name="tallies_entries_empty">No entries this month</string>
+    <string name="tallies_entries_singular">1 entry this month</string>
+    <string name="tallies_entries_plural">%1$d entries this month</string>
+    <string name="tallies_custom_dialog_title">Add custom amount</string>
+    <string name="tallies_custom_amount_label">Amount (USD)</string>
+    <string name="tallies_custom_amount_error">Enter a positive amount (up to 2 decimals)</string>
+    <string name="tallies_custom_confirm">Add</string>
+    <string name="tallies_history_title">Monthly History</string>
+    <string name="tallies_history_empty_title">No past months yet</string>
+    <string name="tallies_history_empty_subtitle">Previous month totals appear here automatically when a new month starts.</string>
 </resources>

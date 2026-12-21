@@ -2,9 +2,12 @@ package com.example.ui.dmz
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,6 +69,7 @@ import com.example.domain.DmzEngine
 import com.example.model.Account
 import com.example.model.Category
 import com.example.model.DmzItem
+import com.example.model.DmzSubTab
 import com.example.ui.BudgetUiState
 import com.example.ui.theme.CadenceTheme
 import com.example.util.CurrencyFormatter
@@ -81,6 +86,9 @@ fun DmzScreen(
   onPushBack: (itemId: String) -> Unit,
   onSaveEdit: (DmzItem) -> Unit,
   onDelete: (itemId: String) -> Unit,
+  onSelectSubTab: (DmzSubTab) -> Unit = {},
+  onAddTally: (Long) -> Unit = {},
+  onUndoTally: () -> Unit = {},
   onSheetOpenChange: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -92,8 +100,12 @@ fun DmzScreen(
   var payingItem by remember { mutableStateOf<DmzItem?>(null) }
   var editingItem by remember { mutableStateOf<DmzItem?>(null) }
   var deletingItem by remember { mutableStateOf<DmzItem?>(null) }
+  var showCustomTallyDialog by remember { mutableStateOf(false) }
 
-  val anySheetOpen = payingItem != null || editingItem != null || deletingItem != null
+  val anySheetOpen = payingItem != null ||
+    editingItem != null ||
+    deletingItem != null ||
+    showCustomTallyDialog
   LaunchedEffect(anySheetOpen) {
     onSheetOpenChange(anySheetOpen)
   }
@@ -107,7 +119,7 @@ fun DmzScreen(
   val hasOverdue = remember(state.dmzSortedItems, today) {
     state.dmzSortedItems.any { it.isOverdue(today) }
   }
-  val heroGlowColor = if (hasOverdue) {
+  val heroGlowColor = if (state.dmzSubTab == DmzSubTab.BILLS && hasOverdue) {
     tokens.statusRed.copy(alpha = if (tokens.isDark) 0.12f else 0.08f)
   } else {
     cs.primary.copy(alpha = if (tokens.isDark) 0.09f else 0.06f)
@@ -130,24 +142,47 @@ fun DmzScreen(
       .testTag("dmz_screen"),
     contentAlignment = Alignment.TopCenter,
   ) {
-    LazyColumn(
+    Column(
       modifier = Modifier
         .fillMaxSize()
         .widthIn(max = 560.dp),
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      // Screen title (strictly no "+" button inside The DMZ)
-      item(key = "dmz_header") {
+      // Screen title + compact Bills | Tallies segmented toggle (strictly no "+" button inside The DMZ)
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
         Text(
           text = stringResource(R.string.dmz_title),
           style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
           color = cs.onBackground,
-          modifier = Modifier.padding(horizontal = 2.dp),
+        )
+        DmzSubTabToggle(
+          selectedTab = state.dmzSubTab,
+          onSelectTab = onSelectSubTab,
         )
       }
 
-      // Giant solo DUE THIS MONTH Hero (strictly no secondary totals in hero)
+      if (state.dmzSubTab == DmzSubTab.TALLIES) {
+        TalliesContent(
+          snapshot = state.tallySnapshot,
+          onAddAmount = onAddTally,
+          onUndoLast = onUndoTally,
+          onOpenCustomDialog = { showCustomTallyDialog = true },
+          modifier = Modifier.weight(1f),
+        )
+      } else {
+        LazyColumn(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth(),
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 24.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          // Giant solo DUE THIS MONTH Hero (strictly no secondary totals in hero)
       item(key = "dmz_hero") {
         Surface(
           shape = tokens.cardShape,
@@ -312,6 +347,8 @@ fun DmzScreen(
           )
         }
       }
+        }
+      }
     }
   }
 
@@ -358,8 +395,67 @@ fun DmzScreen(
       onDismiss = { deletingItem = null },
     )
   }
+
+  if (showCustomTallyDialog) {
+    TallyCustomAmountDialog(
+      onConfirmAmount = { amountCents ->
+        onAddTally(amountCents)
+        showCustomTallyDialog = false
+      },
+      onDismiss = { showCustomTallyDialog = false },
+    )
+  }
 }
 
+@Composable
+private fun DmzSubTabToggle(
+  selectedTab: DmzSubTab,
+  onSelectTab: (DmzSubTab) -> Unit,
+) {
+  val cs = MaterialTheme.colorScheme
+  val tokens = CadenceTheme.tokens
+
+  Surface(
+    shape = tokens.chipShape,
+    color = tokens.cardColor,
+    border = tokens.cardBorder(),
+    modifier = Modifier.testTag("dmz_sub_tab_toggle"),
+  ) {
+    Row(
+      modifier = Modifier.padding(3.dp),
+      horizontalArrangement = Arrangement.spacedBy(2.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      val tabs = listOf(
+        DmzSubTab.BILLS to stringResource(R.string.dmz_tab_bills),
+        DmzSubTab.TALLIES to stringResource(R.string.dmz_tab_tallies),
+      )
+      tabs.forEach { (tab, label) ->
+        val selected = tab == selectedTab
+        Surface(
+          shape = tokens.chipShape,
+          color = if (selected) cs.primaryContainer else Color.Transparent,
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(tokens.chipShape)
+            .clickable { onSelectTab(tab) }
+            .testTag("dmz_tab_${tab.name.lowercase()}"),
+        ) {
+          Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+              color = if (selected) cs.primary else tokens.textSecondary,
+              fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DmzItemCard(
   item: DmzItem,
@@ -376,7 +472,7 @@ private fun DmzItemCard(
   val tokens = CadenceTheme.tokens
   val isOverdue = item.isOverdue(today)
   val isDueToday = item.nextDueDate == today
-  val interestBadge = DmzEngine.formatAprBadge(item.hasInterest, item.aprPercent)
+  val showInterestBadge = DmzEngine.formatInterestBadge(item.hasInterest) != null
 
   val cardBorder = when {
     isOverdue -> BorderStroke(1.4.dp, tokens.statusRed)
@@ -398,11 +494,11 @@ private fun DmzItemCard(
         .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      // Top badge strip: Provider badge + LATE / DUE TODAY + Interest warning badge
-      Row(
+      // Top badge strip: Provider badge + LATE / DUE TODAY + Interest flame pill
+      FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         // Provider badge/icon
         Surface(
@@ -465,26 +561,12 @@ private fun DmzItemCard(
           }
         }
 
-        if (interestBadge != null) {
-          Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = tokens.statusAmberBg,
-            border = BorderStroke(1.dp, tokens.statusAmber),
-            modifier = Modifier.testTag("dmz_interest_badge_${item.id}"),
-          ) {
-            Text(
-              text = interestBadge,
-              style = MaterialTheme.typography.labelSmall.copy(
-                color = tokens.statusAmberOnBg,
-                fontWeight = FontWeight.ExtraBold,
-              ),
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-          }
+        if (showInterestBadge) {
+          DmzInterestPill(modifier = Modifier.testTag("dmz_interest_badge_${item.id}"))
         }
       }
 
-      // Main details row: Name [count] + date/meta on left, Due Amount + Rolled tag on right
+      // Main details row: Title + Remaining Count pill + date/meta on left, Due Amount + Rolled tag on right
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -496,18 +578,25 @@ private fun DmzItemCard(
             .padding(end = 10.dp),
           verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-          val titleText = if (item.isBnpl && item.remainingCount != null) {
-            "${item.name} [${item.remainingCount}]"
-          } else {
-            item.name
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = item.name,
+              style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+              color = cs.onSurface,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+            if (item.isBnpl && item.remainingCount != null) {
+              DmzRemainingCountPill(
+                remainingCount = item.remainingCount,
+                modifier = Modifier.testTag("dmz_remaining_count_badge_${item.id}"),
+              )
+            }
           }
-          Text(
-            text = titleText,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = cs.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
           val dateFormatted = item.nextDueDate.format(dmzRowDateFormatter)
           val cadenceLabel = DmzEngine.formatCadenceLabel(item.intervalCount, item.intervalUnit)
           Text(
@@ -647,6 +736,56 @@ private fun DmzItemCard(
         }
       }
     }
+  }
+}
+
+@Composable
+internal fun DmzInterestPill(
+  modifier: Modifier = Modifier,
+) {
+  val tokens = CadenceTheme.tokens
+  Surface(
+    shape = RoundedCornerShape(8.dp),
+    color = tokens.statusAmberBg,
+    border = BorderStroke(1.dp, tokens.statusAmber),
+    modifier = modifier,
+  ) {
+    Text(
+      text = DmzEngine.INTEREST_BADGE_LABEL,
+      style = MaterialTheme.typography.labelSmall.copy(
+        color = tokens.statusAmberOnBg,
+        fontWeight = FontWeight.ExtraBold,
+      ),
+      maxLines = 1,
+      softWrap = false,
+      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+    )
+  }
+}
+
+@Composable
+internal fun DmzRemainingCountPill(
+  remainingCount: Int,
+  modifier: Modifier = Modifier,
+) {
+  val cs = MaterialTheme.colorScheme
+  Surface(
+    shape = RoundedCornerShape(8.dp),
+    color = cs.primaryContainer,
+    border = BorderStroke(0.8.dp, cs.primary.copy(alpha = 0.45f)),
+    modifier = modifier,
+  ) {
+    Text(
+      text = stringResource(R.string.dmz_remaining_count_pill, remainingCount),
+      style = MaterialTheme.typography.labelSmall.copy(
+        color = cs.primary,
+        fontWeight = FontWeight.Bold,
+        fontFeatureSettings = "tnum",
+      ),
+      maxLines = 1,
+      softWrap = false,
+      modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+    )
   }
 }
 

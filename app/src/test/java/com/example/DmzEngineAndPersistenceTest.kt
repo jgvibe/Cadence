@@ -3,12 +3,11 @@ package com.example
 import com.example.data.BackupValidationResult
 import com.example.data.LocalJsonRepository
 import com.example.domain.BudgetMathCalculator
+import com.example.domain.DmzCadencePreset
 import com.example.domain.DmzEngine
 import com.example.domain.DmzPaymentResult
-import com.example.model.Account
-import com.example.model.AccountRole
-import com.example.model.AppSettings
-import com.example.model.BudgetData
+import com.example.domain.DmzProviderSelection
+import com.example.domain.DmzWizardRules
 import com.example.model.DmzIntervalUnit
 import com.example.model.DmzItem
 import com.example.model.DmzItemType
@@ -136,9 +135,8 @@ class DmzEngineAndPersistenceTest {
       intervalCount = 2,
       intervalUnit = DmzIntervalUnit.WEEKS,
       hasInterest = false,
-      aprPercent = null,
       payFirstNow = false,
-    ).quarantinedItem!!
+    ).stagedItem!!
 
     val items = listOf(overdueBnpl, endOfMonthBill, nextMonthBill, biweeklyBnpl)
 
@@ -173,15 +171,14 @@ class DmzEngineAndPersistenceTest {
       intervalCount = 1,
       intervalUnit = DmzIntervalUnit.MONTHS,
       hasInterest = false,
-      aprPercent = null,
       payFirstNow = false,
-    ).quarantinedItem!!
+    ).stagedItem!!
 
     assertEquals(4, bnpl.remainingCount)
     assertEquals(2_000L, bnpl.currentDueAmountCents)
     assertEquals(1, bnpl.stackedCount)
 
-    // [4] $20 -> [4] $40 next interval (Apr 5)
+    // 4 left $20 -> 4 left $40 next interval (Apr 5)
     val pushed1 = DmzEngine.pushBack(bnpl)
     assertEquals(4, pushed1.remainingCount)
     assertEquals(4_000L, pushed1.currentDueAmountCents)
@@ -189,7 +186,7 @@ class DmzEngineAndPersistenceTest {
     assertEquals(LocalDate.of(2026, 4, 5), pushed1.nextDueDate)
     assertEquals(8_000L, pushed1.remainingTotalCents)
 
-    // Push back again -> [4] $60 on May 5
+    // Push back again -> 4 left $60 on May 5
     val pushed2 = DmzEngine.pushBack(pushed1)
     assertEquals(4, pushed2.remainingCount)
     assertEquals(6_000L, pushed2.currentDueAmountCents)
@@ -224,16 +221,17 @@ class DmzEngineAndPersistenceTest {
     assertEquals(LocalDate.of(2026, 3, 31), pushed.nextDueDate)
   }
 
-  // --- 4. BNPL Odd-Cent Division, Partial Stacked, Cascading Overpayment & Auto-Payoff ---
+  // --- 4. Uneven-Split Penny Math (Remainder on Final Payment & Exact $0.00 Completion) ---
 
   @Test
-  fun bnplSplit_absorbsOddCentRemainderOnFinalPayment() {
+  fun bnplSplit_absorbsOddCentRemainderOnFinalPaymentAndClearsToZero() {
     val split = DmzEngine.splitBnplAmount(fullTotalCents = 10_000L, paymentCount = 3)
     assertEquals(3_333L, split.baseAmountCents)
+    assertEquals(1L, split.remainderCents)
     assertEquals(3_334L, split.finalAmountCents)
-    assertEquals(10_000L, split.baseAmountCents * 2 + split.finalAmountCents)
+    assertEquals(listOf(3_333L, 3_333L, 3_334L), DmzEngine.buildBnplInstallmentSchedule(10_000L, 3))
 
-    // Pay #1 now & quarantine rest -> Payment #1 is $33.33, remaining 2 totaling $66.67
+    // Pay #1 now & stage rest in DMZ -> Payment #1 is $33.33, remaining 2 totaling $66.67
     val plan = DmzEngine.planBnplCreation(
       name = "Desk",
       provider = "PayPal",
@@ -245,26 +243,77 @@ class DmzEngineAndPersistenceTest {
       intervalCount = 1,
       intervalUnit = DmzIntervalUnit.MONTHS,
       hasInterest = true,
-      aprPercent = 29.9,
       payFirstNow = true,
     )
     assertEquals(3_333L, plan.firstPaymentCents)
-    val item = plan.quarantinedItem!!
+    val item = plan.stagedItem!!
     assertEquals(2, item.remainingCount)
     assertEquals(6_667L, item.remainingTotalCents)
     assertEquals(3_333L, item.currentDueAmountCents)
     assertEquals(LocalDate.of(2026, 4, 1), item.nextDueDate)
+    assertEquals(6_667L, DmzEngine.calculateTotalBnplRemainingCents(listOf(item)))
 
     // Pay #2 ($33.33) -> final payment #3 automatically absorbs remainder ($33.34)
-    val after2 = DmzEngine.applyPayment(item, 3_333L) as DmzPaymentResult.Updated
+    val after2 = DmzEngine.applyPayment(item, item.currentDueAmountCents) as DmzPaymentResult.Updated
     assertEquals(1, after2.updatedItem.remainingCount)
     assertEquals(3_334L, after2.updatedItem.currentDueAmountCents)
     assertEquals(3_334L, after2.updatedItem.remainingTotalCents)
     assertEquals(LocalDate.of(2026, 5, 1), after2.updatedItem.nextDueDate)
+    assertEquals(3_334L, DmzEngine.calculateTotalBnplRemainingCents(listOf(after2.updatedItem)))
 
-    // Pay #3 ($33.34) -> PaidOff!
-    val after3 = DmzEngine.applyPayment(after2.updatedItem, 3_334L)
+    // Pay #3 ($33.34) -> PaidOff with exact $0.00 remaining!
+    val after3 = DmzEngine.applyPayment(after2.updatedItem, after2.updatedItem.currentDueAmountCents)
     assertTrue(after3 is DmzPaymentResult.PaidOff)
+    assertEquals(0L, DmzEngine.calculateTotalBnplRemainingCents(emptyList()))
+  }
+
+  @Test
+  fun bnplSplit_tenPaymentsWithOneCentRemainderAndSixPaymentsWithMultiCentRemainderHitExactZero() {
+    // 9 x $10.00 + 10th at $10.01 = $100.01
+    val schedule10 = DmzEngine.buildBnplInstallmentSchedule(fullTotalCents = 10_001L, paymentCount = 10)
+    assertEquals(10, schedule10.size)
+    assertEquals(List(9) { 1_000L } + 1_001L, schedule10)
+    assertEquals(10_001L, schedule10.sum())
+
+    // Step through all 10 installments via DmzEngine.applyPayment
+    var current = DmzEngine.planBnplCreation(
+      id = "bnpl_10",
+      name = "Ten Pay Item",
+      provider = "Affirm",
+      accountId = "acc_wants",
+      categoryId = null,
+      fullTotalCents = 10_001L,
+      paymentCount = 10,
+      firstDueDate = LocalDate.of(2026, 4, 1),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+      hasInterest = false,
+      payFirstNow = false,
+    ).stagedItem!!
+
+    for (installment in 1..9) {
+      assertEquals(1_000L, current.currentDueAmountCents)
+      assertEquals(10_001L - (installment - 1) * 1_000L, DmzEngine.calculateTotalBnplRemainingCents(listOf(current)))
+      val res = DmzEngine.applyPayment(current, current.currentDueAmountCents) as DmzPaymentResult.Updated
+      current = res.updatedItem
+    }
+    assertEquals(1, current.remainingCount)
+    assertEquals(1_001L, current.currentDueAmountCents)
+    assertEquals(1_001L, current.remainingTotalCents)
+    val finalRes = DmzEngine.applyPayment(current, current.currentDueAmountCents)
+    assertTrue(finalRes is DmzPaymentResult.PaidOff)
+
+    // $100.00 / 6 -> 5 x $16.66 + 6th at $16.70 (remainder = 4 cents)
+    val preview6 = DmzEngine.previewSchedule(
+      type = DmzItemType.BNPL,
+      amountCents = 10_000L,
+      paymentCount = 6,
+      firstDueDate = LocalDate.of(2026, 4, 1),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+    )
+    assertEquals(listOf(1_666L, 1_666L, 1_666L, 1_666L, 1_666L, 1_670L), preview6.entries.map { it.amountCents })
+    assertEquals(10_000L, preview6.entries.sumOf { it.amountCents })
   }
 
   @Test
@@ -281,9 +330,8 @@ class DmzEngineAndPersistenceTest {
       intervalCount = 1,
       intervalUnit = DmzIntervalUnit.MONTHS,
       hasInterest = false,
-      aprPercent = null,
       payFirstNow = false,
-    ).quarantinedItem!!
+    ).stagedItem!!
 
     // Case A: Overpay $35 ($25 clears Mar 1 + $10 cascades off Apr 1 -> Apr 1 becomes $15, 3 left)
     val resA = DmzEngine.applyPayment(bnpl, 3_500L) as DmzPaymentResult.Updated
@@ -324,11 +372,10 @@ class DmzEngineAndPersistenceTest {
       intervalCount = 1,
       intervalUnit = DmzIntervalUnit.MONTHS,
       hasInterest = false,
-      aprPercent = null,
       payFirstNow = false,
-    ).quarantinedItem!!
+    ).stagedItem!!
 
-    // Push back once -> [4] $40 (stackedCount = 2) on Apr 5
+    // Push back once -> 4 left $40 (stackedCount = 2) on Apr 5
     val stacked = DmzEngine.pushBack(bnpl)
     assertEquals(4, stacked.remainingCount)
     assertEquals(4_000L, stacked.currentDueAmountCents)
@@ -351,10 +398,180 @@ class DmzEngineAndPersistenceTest {
     assertEquals(5_500L, after25.updatedItem.remainingTotalCents)
   }
 
-  // --- 5. Strict Quarantine & Backward-Compatible Persistence ---
+  // --- 5. Provider Chip Filtering (Bill vs. BNPL) & Edit-Mode Preservation ---
 
   @Test
-  fun persistence_legacyJsonWithoutDmzLoadsEmptyAndRoundTripPreservesDmzAndQuarantine() = runTest {
+  fun providerFiltering_excludesBillFromBnplHidesBnplChipsForBillAndClearsOnlyOnDirectSwitch() {
+    val bnplChips = DmzWizardRules.visibleProviderChips(DmzItemType.BNPL)
+    assertEquals(listOf("Amazon", "Affirm", "Klarna", "PayPal"), bnplChips)
+    assertFalse(bnplChips.any { it.equals("Bill", ignoreCase = true) })
+
+    // Bill mode hides BNPL-only provider chips completely
+    assertTrue(DmzWizardRules.visibleProviderChips(DmzItemType.BILL).isEmpty())
+
+    // Direct user switch BNPL ("Klarna") -> BILL clears incompatible BNPL provider
+    val initialBnpl = DmzProviderSelection(selectedPreset = "Klarna", isCustom = false, customText = "")
+    val switchedToBill = DmzWizardRules.onUserModeSwitchProvider(
+      previousType = DmzItemType.BNPL,
+      newType = DmzItemType.BILL,
+      current = initialBnpl,
+    )
+    assertTrue(switchedToBill.isCustom)
+    assertEquals("", switchedToBill.customText)
+    assertEquals("Bill", switchedToBill.resolvedFor(DmzItemType.BILL))
+
+    // Custom non-BNPL provider survives switch BNPL -> BILL
+    val customBnpl = DmzProviderSelection(selectedPreset = "", isCustom = true, customText = "Rogers")
+    val keptCustom = DmzWizardRules.onUserModeSwitchProvider(
+      previousType = DmzItemType.BNPL,
+      newType = DmzItemType.BILL,
+      current = customBnpl,
+    )
+    assertEquals("Rogers", keptCustom.customText)
+    assertEquals("Rogers", keptCustom.resolvedFor(DmzItemType.BILL))
+
+    // Edit mode preserves pre-filled values without clobbering
+    val savedBillWithLegacyProvider = DmzEngine.createBillItem(
+      id = "edit_bill_1",
+      name = "Prime Video",
+      provider = "Amazon",
+      accountId = "acc_needs",
+      categoryId = null,
+      perBillAmountCents = 999L,
+      firstDueDate = LocalDate.of(2026, 6, 1),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+    )
+    val editState = DmzWizardRules.initialProviderForEdit(savedBillWithLegacyProvider)
+    assertEquals("Amazon", editState.customText)
+
+    // Raw Edit sheet switch clears incompatible BNPL provider only on direct user mode switch
+    assertEquals("", DmzWizardRules.onUserModeSwitchRawProvider(DmzItemType.BNPL, DmzItemType.BILL, "Affirm"))
+    assertEquals("Hydro", DmzWizardRules.onUserModeSwitchRawProvider(DmzItemType.BNPL, DmzItemType.BILL, "Hydro"))
+    assertEquals("Affirm", DmzWizardRules.onUserModeSwitchRawProvider(DmzItemType.BNPL, DmzItemType.BNPL, "Affirm"))
+  }
+
+  // --- 6. Cadence-Aware Start Date & Step 4 Defaults + Manual Override Protection ---
+
+  @Test
+  fun cadenceDefaults_monthlyDefaultsPlus30StraightToDmzAndBiweeklyDefaultsTodayPayFirstNow() {
+    val today = LocalDate.of(2026, 12, 21)
+
+    // Initial BNPL starts Monthly -> Today + 30 days & Send straight to DMZ
+    val monthlyInit = DmzWizardRules.initialScheduleState(DmzItemType.BNPL, today)
+    assertEquals(DmzCadencePreset.MONTHLY, monthlyInit.cadencePreset)
+    assertEquals(today.plusDays(30), monthlyInit.firstDueDate)
+    assertFalse(monthlyInit.payFirstNow)
+
+    // Straight-to-DMZ monthly plan never triggers DUE TODAY / Home alert pill on day one
+    val monthlyPlan = DmzEngine.planBnplCreation(
+      name = "Standing Desk",
+      provider = "Affirm",
+      accountId = "acc_wants",
+      categoryId = null,
+      fullTotalCents = 30_000L,
+      paymentCount = 3,
+      firstDueDate = DmzWizardRules.effectiveFirstDueDate(monthlyInit, DmzItemType.BNPL, today),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+      hasInterest = false,
+      payFirstNow = monthlyInit.payFirstNow,
+    )
+    assertNull(monthlyPlan.firstPaymentCents)
+    val stagedMonthly = monthlyPlan.stagedItem!!
+    assertEquals(today.plusDays(30), stagedMonthly.nextDueDate)
+    assertFalse(DmzEngine.hasDueTodayOrOverdue(listOf(stagedMonthly), today))
+
+    // If user manually picks "Pay #1 now" on Monthly, log #1 today and stage rest starting next monthly interval
+    val monthlyPayFirst = DmzWizardRules.onManualPayModeSelected(monthlyInit, payFirstNow = true)
+    assertEquals(today, DmzWizardRules.effectiveFirstDueDate(monthlyPayFirst, DmzItemType.BNPL, today))
+    val expectedNextMonth = DmzEngine.advanceDate(today, today, 1, DmzIntervalUnit.MONTHS, steps = 1)
+    assertEquals(
+      expectedNextMonth,
+      DmzWizardRules.stagedStartDateForPayFirst(monthlyPayFirst, 1, DmzIntervalUnit.MONTHS, today),
+    )
+    val monthlyPayNowPlan = DmzEngine.planBnplCreation(
+      name = "Standing Desk",
+      provider = "Affirm",
+      accountId = "acc_wants",
+      categoryId = null,
+      fullTotalCents = 30_000L,
+      paymentCount = 3,
+      firstDueDate = DmzWizardRules.effectiveFirstDueDate(monthlyPayFirst, DmzItemType.BNPL, today),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+      hasInterest = false,
+      payFirstNow = true,
+    )
+    assertEquals(10_000L, monthlyPayNowPlan.firstPaymentCents)
+    assertEquals(expectedNextMonth, monthlyPayNowPlan.stagedItem!!.nextDueDate)
+    assertEquals(2, monthlyPayNowPlan.stagedItem.remainingCount)
+
+    // Direct tap to Biweekly -> Today & Pay #1 now & stage rest starting +14 days
+    val biweeklyState = DmzWizardRules.onCadenceTapped(monthlyInit, DmzItemType.BNPL, DmzCadencePreset.BIWEEKLY, today)
+    assertEquals(DmzCadencePreset.BIWEEKLY, biweeklyState.cadencePreset)
+    assertEquals(today, biweeklyState.firstDueDate)
+    assertTrue(biweeklyState.payFirstNow)
+    assertEquals(
+      today.plusDays(14),
+      DmzWizardRules.stagedStartDateForPayFirst(biweeklyState, 2, DmzIntervalUnit.WEEKS, today),
+    )
+    val biweeklyPlan = DmzEngine.planBnplCreation(
+      name = "Mouse",
+      provider = "Klarna",
+      accountId = "acc_wants",
+      categoryId = null,
+      fullTotalCents = 12_000L,
+      paymentCount = 4,
+      firstDueDate = DmzWizardRules.effectiveFirstDueDate(biweeklyState, DmzItemType.BNPL, today),
+      intervalCount = 2,
+      intervalUnit = DmzIntervalUnit.WEEKS,
+      hasInterest = false,
+      payFirstNow = biweeklyState.payFirstNow,
+    )
+    assertEquals(3_000L, biweeklyPlan.firstPaymentCents)
+    assertEquals(today.plusDays(14), biweeklyPlan.stagedItem!!.nextDueDate)
+    assertEquals(3, biweeklyPlan.stagedItem.remainingCount)
+
+    // Tapping back to Monthly before manual overrides restores +30 days & Straight to DMZ
+    val backToMonthly = DmzWizardRules.onCadenceTapped(biweeklyState, DmzItemType.BNPL, DmzCadencePreset.MONTHLY, today)
+    assertEquals(today.plusDays(30), backToMonthly.firstDueDate)
+    assertFalse(backToMonthly.payFirstNow)
+  }
+
+  @Test
+  fun cadenceDefaults_neverOverwriteManuallyPickedDateOrManuallyPickedStep4Mode() {
+    val today = LocalDate.of(2026, 12, 21)
+    val customDate = LocalDate.of(2027, 2, 10)
+
+    val start = DmzWizardRules.initialScheduleState(DmzItemType.BNPL, today)
+    val withManualDate = DmzWizardRules.onManualDateSelected(start, customDate)
+    val withManualMode = DmzWizardRules.onManualPayModeSelected(withManualDate, payFirstNow = true)
+
+    // Switching to Biweekly or Monthly must NOT overwrite manually chosen date or Step 4 mode
+    val afterBiweekly = DmzWizardRules.onCadenceTapped(withManualMode, DmzItemType.BNPL, DmzCadencePreset.BIWEEKLY, today)
+    assertEquals(customDate, afterBiweekly.firstDueDate)
+    assertTrue(afterBiweekly.payFirstNow)
+
+    val afterMonthly = DmzWizardRules.onCadenceTapped(afterBiweekly, DmzItemType.BNPL, DmzCadencePreset.MONTHLY, today)
+    assertEquals(customDate, afterMonthly.firstDueDate)
+    assertTrue(afterMonthly.payFirstNow)
+    // Manual date is preserved even when Pay #1 now is chosen
+    assertEquals(customDate, DmzWizardRules.effectiveFirstDueDate(afterMonthly, DmzItemType.BNPL, today))
+    assertEquals(
+      LocalDate.of(2027, 3, 10),
+      DmzWizardRules.stagedStartDateForPayFirst(afterMonthly, 1, DmzIntervalUnit.MONTHS, today),
+    )
+
+    // Switching to Bill also preserves a manually chosen date
+    val afterBill = DmzWizardRules.onTypeSwitchedSchedule(afterMonthly, DmzItemType.BILL, today)
+    assertEquals(customDate, afterBill.firstDueDate)
+  }
+
+  // --- 7. Strict Isolation, hasInterest Persistence & Legacy APR > 0 Migration ---
+
+  @Test
+  fun persistence_legacyJsonWithoutDmzLoadsEmptyAndRoundTripPreservesHasInterestAndIsolation() = runTest {
     val tempDir = kotlin.io.path.createTempDirectory("cadence_dmz_test").toFile()
     try {
       val repo = LocalJsonRepository(storageDir = tempDir)
@@ -387,7 +604,7 @@ class DmzEngineAndPersistenceTest {
       val loadedLegacy = repo.load()
       assertTrue(loadedLegacy.dmzItems.isEmpty())
 
-      // Save quarantined BNPL item with APR
+      // Save staged BNPL item with simple hasInterest = true
       val dmzItem = DmzEngine.planBnplCreation(
         id = "dmz_saved_1",
         name = "Razer Mouse",
@@ -400,16 +617,15 @@ class DmzEngineAndPersistenceTest {
         intervalCount = 1,
         intervalUnit = DmzIntervalUnit.MONTHS,
         hasInterest = true,
-        aprPercent = 29.9,
         payFirstNow = false,
-      ).quarantinedItem!!
+      ).stagedItem!!
 
       val withDmz = loadedLegacy.copy(
         categories = StarterCategories.defaults(),
         dmzItems = listOf(dmzItem),
       )
 
-      // Verify strict quarantine: Wants Safe-to-Spend math is 100% unaffected by DMZ
+      // Verify strict isolation: Wants Safe-to-Spend math is 100% unaffected by DMZ
       val wantsBefore = BudgetMathCalculator.calculateWantsSummary(
         account = loadedLegacy.accounts.first(),
         transactions = loadedLegacy.transactions,
@@ -430,15 +646,126 @@ class DmzEngineAndPersistenceTest {
       val reloaded = repo.load()
       assertEquals(1, reloaded.dmzItems.size)
       assertEquals(dmzItem, reloaded.dmzItems.first())
-      assertEquals("🔥 29.9%", DmzEngine.formatAprBadge(true, 29.9))
-      assertEquals("🔥 INTEREST", DmzEngine.formatAprBadge(true, null))
-      assertNull(DmzEngine.formatAprBadge(false, 29.9))
+      assertTrue(reloaded.dmzItems.first().hasInterest)
+      assertEquals("🔥 Interest", DmzEngine.formatInterestBadge(true))
+      assertNull(DmzEngine.formatInterestBadge(false))
 
       // Verify backup export & validation round-trip
       val exported = repo.exportJsonString(withDmz)
+      assertFalse(exported.contains("aprPercent"))
       val validated = repo.parseAndValidateBackup(exported)
       assertTrue(validated is BackupValidationResult.Valid)
       assertEquals(listOf(dmzItem), (validated as BackupValidationResult.Valid).data.dmzItems)
+    } finally {
+      tempDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun persistence_legacyAprGreaterThanZeroMigratesToHasInterestTrueWithoutDeserializationErrors() = runTest {
+    val tempDir = kotlin.io.path.createTempDirectory("cadence_dmz_legacy_apr_test").toFile()
+    try {
+      val repo = LocalJsonRepository(storageDir = tempDir)
+      val legacyAprJson = """
+        {
+          "schemaVersion": 1,
+          "settings": {
+            "onboardingComplete": true,
+            "activeMonthKey": "2026-03",
+            "wantsKeepPercent": 20
+          },
+          "accounts": [
+            {
+              "id": "acc_wants",
+              "name": "Wants",
+              "role": "WANTS",
+              "currentBalanceCents": 100000,
+              "startOfMonthBalanceCents": 100000,
+              "monthInflowCents": 100000
+            }
+          ],
+          "categories": [
+            { "id": "cat_needs", "name": "Needs", "kind": "EXPENSE", "parentId": null },
+            { "id": "cat_wants", "name": "Wants", "kind": "EXPENSE", "parentId": null },
+            { "id": "cat_income", "name": "Income", "kind": "INCOME", "parentId": null }
+          ],
+          "transactions": [],
+          "dmzItems": [
+            {
+              "id": "legacy_apr_only",
+              "type": "BNPL",
+              "name": "Legacy Laptop",
+              "provider": "Affirm",
+              "accountId": "acc_wants",
+              "categoryId": null,
+              "anchorDate": "2026-03-01",
+              "nextDueDate": "2026-04-01",
+              "intervalCount": 1,
+              "intervalUnit": "MONTHS",
+              "baseAmountCents": 10000,
+              "currentDueAmountCents": 10000,
+              "stackedCount": 1,
+              "remainingCount": 3,
+              "remainingTotalCents": 30000,
+              "hasInterest": false,
+              "aprPercent": 29.9
+            },
+            {
+              "id": "legacy_zero_apr",
+              "type": "BNPL",
+              "name": "Zero APR Plan",
+              "provider": "Klarna",
+              "accountId": "acc_wants",
+              "categoryId": null,
+              "anchorDate": "2026-03-01",
+              "nextDueDate": "2026-04-01",
+              "intervalCount": 2,
+              "intervalUnit": "WEEKS",
+              "baseAmountCents": 2500,
+              "currentDueAmountCents": 2500,
+              "stackedCount": 1,
+              "remainingCount": 4,
+              "remainingTotalCents": 10000,
+              "aprPercent": 0.0
+            },
+            {
+              "id": "legacy_malformed_apr",
+              "type": "BNPL",
+              "name": "Malformed APR Plan",
+              "provider": "PayPal",
+              "accountId": "acc_wants",
+              "categoryId": null,
+              "anchorDate": "2026-03-01",
+              "nextDueDate": "2026-04-01",
+              "intervalCount": 1,
+              "intervalUnit": "MONTHS",
+              "baseAmountCents": 5000,
+              "currentDueAmountCents": 5000,
+              "stackedCount": 1,
+              "remainingCount": 2,
+              "remainingTotalCents": 10000,
+              "hasInterest": false,
+              "aprPercent": "N/A"
+            }
+          ]
+        }
+      """.trimIndent()
+      File(tempDir, LocalJsonRepository.DEFAULT_FILE_NAME).writeText(legacyAprJson)
+
+      // Lenient local load
+      val loaded = repo.load()
+      assertEquals(3, loaded.dmzItems.size)
+      assertTrue(loaded.dmzItems.first { it.id == "legacy_apr_only" }.hasInterest)
+      assertFalse(loaded.dmzItems.first { it.id == "legacy_zero_apr" }.hasInterest)
+      assertFalse(loaded.dmzItems.first { it.id == "legacy_malformed_apr" }.hasInterest)
+
+      // Backup validation also migrates legacy APR > 0 cleanly without error
+      val validated = repo.parseAndValidateBackup(legacyAprJson)
+      assertTrue(validated is BackupValidationResult.Valid)
+      val backupItems = (validated as BackupValidationResult.Valid).data.dmzItems
+      assertTrue(backupItems.first { it.id == "legacy_apr_only" }.hasInterest)
+      assertFalse(backupItems.first { it.id == "legacy_zero_apr" }.hasInterest)
+      assertFalse(backupItems.first { it.id == "legacy_malformed_apr" }.hasInterest)
     } finally {
       tempDir.deleteRecursively()
     }

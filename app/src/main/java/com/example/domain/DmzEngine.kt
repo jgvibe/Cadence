@@ -11,7 +11,247 @@ import java.util.UUID
 data class BnplSplit(
   val baseAmountCents: Long,
   val finalAmountCents: Long,
+  val remainderCents: Long = finalAmountCents - baseAmountCents,
 )
+
+enum class DmzCadencePreset {
+  WEEKLY,
+  BIWEEKLY,
+  MONTHLY,
+  CUSTOM,
+}
+
+data class DmzProviderSelection(
+  val selectedPreset: String,
+  val isCustom: Boolean,
+  val customText: String,
+) {
+  fun resolvedFor(type: DmzItemType): String = when (type) {
+    DmzItemType.BNPL -> if (isCustom) customText.trim() else selectedPreset.trim()
+    DmzItemType.BILL -> customText.trim().ifEmpty { "Bill" }
+  }
+}
+
+data class DmzWizardScheduleState(
+  val cadencePreset: DmzCadencePreset,
+  val firstDueDate: LocalDate,
+  val payFirstNow: Boolean,
+  val hasManuallyPickedDate: Boolean = false,
+  val hasManuallyPickedPayMode: Boolean = false,
+)
+
+/**
+ * Pure Kotlin wizard rules for provider chip filtering and cadence-aware defaults.
+ */
+object DmzWizardRules {
+  val BNPL_PROVIDERS: List<String> = listOf("Amazon", "Affirm", "Klarna", "PayPal")
+
+  fun visibleProviderChips(type: DmzItemType): List<String> = when (type) {
+    DmzItemType.BNPL -> BNPL_PROVIDERS
+    DmzItemType.BILL -> emptyList()
+  }
+
+  fun isBnplOnlyProvider(provider: String): Boolean {
+    val trimmed = provider.trim()
+    return BNPL_PROVIDERS.any { it.equals(trimmed, ignoreCase = true) }
+  }
+
+  fun initialProviderForNew(type: DmzItemType): DmzProviderSelection = when (type) {
+    DmzItemType.BNPL -> DmzProviderSelection(
+      selectedPreset = BNPL_PROVIDERS.first(),
+      isCustom = false,
+      customText = "",
+    )
+    DmzItemType.BILL -> DmzProviderSelection(
+      selectedPreset = "",
+      isCustom = true,
+      customText = "",
+    )
+  }
+
+  /**
+   * Preserves pre-filled provider values when opening an existing DMZ item in Edit mode.
+   */
+  fun initialProviderForEdit(item: DmzItem): DmzProviderSelection {
+    val trimmed = item.provider.trim()
+    if (item.type == DmzItemType.BNPL) {
+      val presetMatch = BNPL_PROVIDERS.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+      if (presetMatch != null) {
+        return DmzProviderSelection(selectedPreset = presetMatch, isCustom = false, customText = "")
+      }
+    }
+    return DmzProviderSelection(selectedPreset = "", isCustom = true, customText = trimmed)
+  }
+
+  /**
+   * Updates provider selection only on direct user mode switches between Bill and BNPL.
+   * Clears incompatible BNPL-only providers when switching to Bill, without clobbering
+   * custom biller names.
+   */
+  fun onUserModeSwitchProvider(
+    previousType: DmzItemType,
+    newType: DmzItemType,
+    current: DmzProviderSelection,
+  ): DmzProviderSelection {
+    if (previousType == newType) return current
+    val activeProvider = if (current.isCustom) current.customText.trim() else current.selectedPreset.trim()
+    return when (newType) {
+      DmzItemType.BILL -> {
+        val cleaned = if (isBnplOnlyProvider(activeProvider)) "" else activeProvider
+        DmzProviderSelection(selectedPreset = "", isCustom = true, customText = cleaned)
+      }
+      DmzItemType.BNPL -> {
+        val presetMatch = BNPL_PROVIDERS.firstOrNull { it.equals(activeProvider, ignoreCase = true) }
+        when {
+          presetMatch != null -> DmzProviderSelection(
+            selectedPreset = presetMatch,
+            isCustom = false,
+            customText = "",
+          )
+          activeProvider.isEmpty() || activeProvider.equals("Bill", ignoreCase = true) ->
+            DmzProviderSelection(
+              selectedPreset = BNPL_PROVIDERS.first(),
+              isCustom = false,
+              customText = "",
+            )
+          else -> DmzProviderSelection(
+            selectedPreset = "",
+            isCustom = true,
+            customText = activeProvider,
+          )
+        }
+      }
+    }
+  }
+
+  /**
+   * Updates a raw provider text field (such as in Edit mode) on direct user mode switch.
+   */
+  fun onUserModeSwitchRawProvider(
+    previousType: DmzItemType,
+    newType: DmzItemType,
+    currentProvider: String,
+  ): String {
+    if (previousType == newType) return currentProvider
+    val trimmed = currentProvider.trim()
+    return when (newType) {
+      DmzItemType.BILL -> if (isBnplOnlyProvider(trimmed)) "" else currentProvider
+      DmzItemType.BNPL -> if (trimmed.equals("Bill", ignoreCase = true)) "" else currentProvider
+    }
+  }
+
+  fun initialScheduleState(
+    type: DmzItemType,
+    today: LocalDate = LocalDate.now(),
+  ): DmzWizardScheduleState = when (type) {
+    DmzItemType.BNPL -> DmzWizardScheduleState(
+      cadencePreset = DmzCadencePreset.MONTHLY,
+      firstDueDate = today.plusDays(30),
+      payFirstNow = false,
+      hasManuallyPickedDate = false,
+      hasManuallyPickedPayMode = false,
+    )
+    DmzItemType.BILL -> DmzWizardScheduleState(
+      cadencePreset = DmzCadencePreset.MONTHLY,
+      firstDueDate = today,
+      payFirstNow = false,
+      hasManuallyPickedDate = false,
+      hasManuallyPickedPayMode = false,
+    )
+  }
+
+  fun onCadenceTapped(
+    state: DmzWizardScheduleState,
+    type: DmzItemType,
+    newPreset: DmzCadencePreset,
+    today: LocalDate = LocalDate.now(),
+  ): DmzWizardScheduleState {
+    if (type != DmzItemType.BNPL) {
+      return state.copy(cadencePreset = newPreset)
+    }
+    return when (newPreset) {
+      DmzCadencePreset.MONTHLY -> state.copy(
+        cadencePreset = newPreset,
+        firstDueDate = if (state.hasManuallyPickedDate) state.firstDueDate else today.plusDays(30),
+        payFirstNow = if (state.hasManuallyPickedPayMode) state.payFirstNow else false,
+      )
+      DmzCadencePreset.BIWEEKLY -> state.copy(
+        cadencePreset = newPreset,
+        firstDueDate = if (state.hasManuallyPickedDate) state.firstDueDate else today,
+        payFirstNow = if (state.hasManuallyPickedPayMode) state.payFirstNow else true,
+      )
+      DmzCadencePreset.WEEKLY, DmzCadencePreset.CUSTOM -> state.copy(
+        cadencePreset = newPreset,
+      )
+    }
+  }
+
+  fun onTypeSwitchedSchedule(
+    state: DmzWizardScheduleState,
+    newType: DmzItemType,
+    today: LocalDate = LocalDate.now(),
+  ): DmzWizardScheduleState = when (newType) {
+    DmzItemType.BILL -> state.copy(
+      firstDueDate = if (state.hasManuallyPickedDate) state.firstDueDate else today,
+      payFirstNow = if (state.hasManuallyPickedPayMode) state.payFirstNow else false,
+    )
+    DmzItemType.BNPL -> onCadenceTapped(
+      state = state,
+      type = DmzItemType.BNPL,
+      newPreset = state.cadencePreset,
+      today = today,
+    )
+  }
+
+  fun onManualDateSelected(
+    state: DmzWizardScheduleState,
+    pickedDate: LocalDate,
+  ): DmzWizardScheduleState = state.copy(
+    firstDueDate = pickedDate,
+    hasManuallyPickedDate = true,
+  )
+
+  fun onManualPayModeSelected(
+    state: DmzWizardScheduleState,
+    payFirstNow: Boolean,
+  ): DmzWizardScheduleState = state.copy(
+    payFirstNow = payFirstNow,
+    hasManuallyPickedPayMode = true,
+  )
+
+  /**
+   * Resolves the anchor date used to create the plan:
+   * - If the user chose "Pay #1 now" and did not manually override the date (e.g., Monthly's
+   *   default +30d start date), payment #1 is logged today so remaining installments advance
+   *   from [today] by one interval.
+   * - Otherwise preserves [state.firstDueDate] verbatim.
+   */
+  fun effectiveFirstDueDate(
+    state: DmzWizardScheduleState,
+    type: DmzItemType,
+    today: LocalDate = LocalDate.now(),
+  ): LocalDate = if (type == DmzItemType.BNPL && state.payFirstNow && !state.hasManuallyPickedDate) {
+    today
+  } else {
+    state.firstDueDate
+  }
+
+  fun stagedStartDateForPayFirst(
+    state: DmzWizardScheduleState,
+    intervalCount: Int,
+    intervalUnit: DmzIntervalUnit,
+    today: LocalDate = LocalDate.now(),
+  ): LocalDate {
+    val anchor = if (state.hasManuallyPickedDate) state.firstDueDate else today
+    return DmzEngine.advanceDate(
+      anchorDate = anchor,
+      currentDate = anchor,
+      intervalCount = intervalCount.coerceAtLeast(1),
+      intervalUnit = intervalUnit,
+      steps = 1,
+    )
+  }
+}
 
 data class DmzSchedulePreviewEntry(
   val index: Int,
@@ -42,11 +282,12 @@ sealed interface DmzPaymentResult {
 }
 
 /**
- * Pure Kotlin domain engine for The DMZ (quarantined recurring bills & BNPL).
+ * Pure Kotlin domain engine for The DMZ (isolated recurring bills & BNPL).
  * All money values use exact integer CAD cents.
  */
 object DmzEngine {
 
+  const val INTEREST_BADGE_LABEL = "🔥 Interest"
   private const val MAX_PROJECTION_STEPS = 400
 
   /**
@@ -77,18 +318,36 @@ object DmzEngine {
   }
 
   /**
-   * Auto-divides a BNPL full total across [paymentCount] payments, absorbing any
-   * odd-cent remainder on the final payment.
+   * Computes BNPL installment splits in exact integer cents:
+   * base = totalCents / count, remainder = totalCents % count.
+   * Payments 1..(count - 1) get base cents; the final (Nth) payment gets (base + remainder) cents.
    */
   fun splitBnplAmount(fullTotalCents: Long, paymentCount: Int): BnplSplit {
     val safeCount = paymentCount.coerceAtLeast(1)
     val safeTotal = fullTotalCents.coerceAtLeast(0L)
     if (safeCount == 1) {
-      return BnplSplit(baseAmountCents = safeTotal, finalAmountCents = safeTotal)
+      return BnplSplit(baseAmountCents = safeTotal, finalAmountCents = safeTotal, remainderCents = 0L)
     }
     val base = safeTotal / safeCount.toLong()
-    val finalAmount = safeTotal - (base * (safeCount - 1).toLong())
-    return BnplSplit(baseAmountCents = base, finalAmountCents = finalAmount)
+    val remainder = safeTotal % safeCount.toLong()
+    val finalAmount = base + remainder
+    return BnplSplit(
+      baseAmountCents = base,
+      finalAmountCents = finalAmount,
+      remainderCents = remainder,
+    )
+  }
+
+  /**
+   * Returns the exact per-installment cent amounts for payments 1..[paymentCount],
+   * placing any uneven-split remainder on the final installment.
+   */
+  fun buildBnplInstallmentSchedule(fullTotalCents: Long, paymentCount: Int): List<Long> {
+    val safeCount = paymentCount.coerceAtLeast(1)
+    val split = splitBnplAmount(fullTotalCents, safeCount)
+    return List(safeCount) { index ->
+      if (index == safeCount - 1) split.finalAmountCents else split.baseAmountCents
+    }
   }
 
   /**
@@ -173,22 +432,21 @@ object DmzEngine {
       remainingCount = null,
       remainingTotalCents = null,
       hasInterest = false,
-      aprPercent = null,
     )
   }
 
   /**
    * Creates a BNPL item for The DMZ.
-   * When [payFirstNow] is true:
+   * When [payFirstNow] is true ("Pay #1 now & stage rest in DMZ"):
    * - Payment #1 is intended to be logged to live History immediately (`firstPaymentCents`).
-   * - The returned `quarantinedItem` holds [paymentCount - 1] remaining payments with
+   * - The returned `stagedItem` holds [paymentCount - 1] remaining payments with
    *   `nextDueDate` stepped +1 interval from [firstDueDate] (or null if paymentCount == 1).
-   * When [payFirstNow] is false ("Straight quarantine"):
-   * - `firstPaymentCents` is null and all [paymentCount] payments are quarantined starting on [firstDueDate].
+   * When [payFirstNow] is false ("Send straight to DMZ"):
+   * - `firstPaymentCents` is null and all [paymentCount] payments are staged in The DMZ starting on [firstDueDate].
    */
   data class BnplCreationPlan(
     val firstPaymentCents: Long?,
-    val quarantinedItem: DmzItem?,
+    val stagedItem: DmzItem?,
   )
 
   fun planBnplCreation(
@@ -202,20 +460,18 @@ object DmzEngine {
     intervalCount: Int,
     intervalUnit: DmzIntervalUnit,
     hasInterest: Boolean,
-    aprPercent: Double?,
     payFirstNow: Boolean,
     id: String = "dmz_${UUID.randomUUID()}",
   ): BnplCreationPlan {
     val safeCount = paymentCount.coerceAtLeast(1)
     val safeInterval = intervalCount.coerceAtLeast(1)
     val split = splitBnplAmount(fullTotalCents, safeCount)
-    val cleanApr = if (hasInterest) aprPercent else null
 
     if (!payFirstNow) {
       val initialCurrentDue = if (safeCount == 1) split.finalAmountCents else split.baseAmountCents
       return BnplCreationPlan(
         firstPaymentCents = null,
-        quarantinedItem = DmzItem(
+        stagedItem = DmzItem(
           id = id,
           type = DmzItemType.BNPL,
           name = name.trim(),
@@ -232,16 +488,15 @@ object DmzEngine {
           remainingCount = safeCount,
           remainingTotalCents = fullTotalCents,
           hasInterest = hasInterest,
-          aprPercent = cleanApr,
         ),
       )
     }
 
-    // Pay #1 now & quarantine rest
+    // Pay #1 now & stage rest in DMZ
     val firstPayment = if (safeCount == 1) split.finalAmountCents else split.baseAmountCents
     val remainingCount = safeCount - 1
     if (remainingCount <= 0) {
-      return BnplCreationPlan(firstPaymentCents = firstPayment, quarantinedItem = null)
+      return BnplCreationPlan(firstPaymentCents = firstPayment, stagedItem = null)
     }
     val remainingTotal = (fullTotalCents - firstPayment).coerceAtLeast(1L)
     val nextDue = advanceDate(
@@ -254,7 +509,7 @@ object DmzEngine {
     val nextCurrentDue = if (remainingCount == 1) remainingTotal else minOf(split.baseAmountCents, remainingTotal)
     return BnplCreationPlan(
       firstPaymentCents = firstPayment,
-      quarantinedItem = DmzItem(
+      stagedItem = DmzItem(
         id = id,
         type = DmzItemType.BNPL,
         name = name.trim(),
@@ -271,7 +526,6 @@ object DmzEngine {
         remainingCount = remainingCount,
         remainingTotalCents = remainingTotal,
         hasInterest = hasInterest,
-        aprPercent = cleanApr,
       ),
     )
   }
@@ -556,16 +810,8 @@ object DmzEngine {
     )
   }
 
-  fun formatAprBadge(hasInterest: Boolean, aprPercent: Double?): String? {
-    if (!hasInterest) return null
-    if (aprPercent == null) return "🔥 INTEREST"
-    val formatted = if (aprPercent % 1.0 == 0.0) {
-      aprPercent.toLong().toString()
-    } else {
-      String.format(Locale.US, "%.2f", aprPercent).trimEnd('0').trimEnd('.')
-    }
-    return "🔥 $formatted%"
-  }
+  fun formatInterestBadge(hasInterest: Boolean): String? =
+    if (hasInterest) INTEREST_BADGE_LABEL else null
 
   fun formatCadenceLabel(intervalCount: Int, intervalUnit: DmzIntervalUnit): String {
     val n = intervalCount.coerceAtLeast(1)

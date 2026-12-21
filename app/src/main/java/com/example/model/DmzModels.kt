@@ -35,7 +35,6 @@ data class DmzItem(
   val remainingCount: Int? = null,
   val remainingTotalCents: Long? = null,
   val hasInterest: Boolean = false,
-  val aprPercent: Double? = null,
 ) {
   val isBnpl: Boolean
     get() = type == DmzItemType.BNPL
@@ -44,3 +43,28 @@ data class DmzItem(
 
   fun isDueTodayOrOverdue(today: LocalDate = LocalDate.now()): Boolean = !nextDueDate.isAfter(today)
 }
+
+enum class DmzSubTab {
+  BILLS,
+  TALLIES,
+}
+
+/**
+ * Lightweight, strictly isolated tally increment entry stored in The DMZ -> Tallies.
+ * Uses exact integer cents (consistent with the app's currency representation) and never
+ * affects History, account balances, or Safe-to-Spend calculations.
+ */
+data class TallyEntry(
+  val id: String,
+  val yearMonth: String, // "yyyy-MM"
+  val amountCents: Long,
+  val timestampEpochMillis: Long,
+)
+
+data class MonthlyTallySummary(
+  val yearMonth: String, // "yyyy-MM"
+  val monthLabel: String, // e.g. "November 2026"
+  val totalCents: Long,
+  val entryCount: Int,
+)
+

@@ -1,0 +1,377 @@
+<resources>
+    <string name="app_name">Cadence</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_history">History</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Brand & Header -->
+    <string name="app_tagline">Offline CAD Budget</string>
+    <string name="home_title">Overview</string>
+    <string name="home_total_balance_label">Total Balance</string>
+    <string name="home_days_left_format">%1$d days left in %2$s</string>
+    <string name="home_day_left_singular_format">1 day left in %1$s</string>
+    <string name="home_days_left_short_format">%1$d days left</string>
+    <string name="home_day_left_short_singular">1 day left</string>
+    <string name="home_accounts_section">Accounts</string>
+
+    <!-- Stage 2 Home Entry -->
+    <string name="pill_combined">Combined</string>
+    <string name="logging_to_format">Logging to: %1$s</string>
+    <string name="type_expense">Expense (−)</string>
+    <string name="type_income">Income (+)</string>
+    <string name="type_transfer">Transfer (⇄)</string>
+    <string name="save_expense">Save Expense</string>
+    <string name="save_income">Save Income</string>
+    <string name="save_transfer">Save Transfer</string>
+    <string name="transfer_from">From</string>
+    <string name="transfer_to">To</string>
+    <string name="transfer_single_account_note">Add another account to use transfers.</string>
+    <string name="calc_clear">C</string>
+    <string name="chip_today">Today</string>
+    <string name="chip_note">Note</string>
+    <string name="chip_general">None</string>
+    <string name="chip_category_general">None</string>
+    <string name="status_today_format">Today: %1$s/day</string>
+    <string name="status_left_today_format">%1$s left today</string>
+    <string name="status_over_pace_format">%1$s over pace</string>
+    <string name="status_dipped_short_format">Dipped %1$s into keep goal</string>
+    <string name="combined_mini_needs_format">Needs: %1$d%% left</string>
+    <string name="combined_mini_wants_format">Wants: %1$s/day</string>
+
+    <!-- Stage 3 History & Edit -->
+    <string name="history_title">History</string>
+    <string name="history_search_hint">Search notes, categories, accounts, amount…</string>
+    <string name="history_filter_all">All</string>
+    <string name="history_filter_account_prefix">Account: %1$s</string>
+    <string name="history_filter_type_prefix">Type: %1$s</string>
+    <string name="history_filter_category_prefix">%1$s</string>
+    <string name="history_filter_this_month">This Month</string>
+    <string name="history_filter_last_month">Last Month</string>
+    <string name="history_filter_custom_range">Custom Range</string>
+    <string name="history_summary_expenses">Expenses</string>
+    <string name="history_summary_income">Income</string>
+    <string name="history_summary_entries_format">%1$d entries</string>
+    <string name="history_summary_entry_singular">1 entry</string>
+    <string name="history_summary_transfers_format">%1$d transfer%2$s</string>
+    <string name="history_empty_title">No entries yet</string>
+    <string name="history_empty_subtitle">Log your first expense, income, or transfer on the Home tab.</string>
+    <string name="history_filtered_empty_title">No matching entries</string>
+    <string name="history_filtered_empty_subtitle">Try adjusting your search or clearing active filters.</string>
+    <string name="history_clear_filters">Clear Filters</string>
+    <string name="history_transfer_row_format">Transfer: %1$s → %2$s</string>
+    <string name="history_today_header">Today · %1$s</string>
+    <string name="history_yesterday_header">Yesterday · %1$s</string>
+    <string name="history_sheet_filter_account">Filter by account</string>
+    <string name="history_sheet_filter_type">Filter by type</string>
+    <string name="history_sheet_filter_category">Filter by category</string>
+    <string name="history_sheet_filter_date">Filter by date</string>
+    <string name="history_all_entries">All entries</string>
+    <string name="history_all_parent_format">All %1$s</string>
+    <string name="edit_sheet_title">Edit entry</string>
+    <string name="edit_type_expense">Expense</string>
+    <string name="edit_type_income">Income</string>
+    <string name="edit_type_transfer">Transfer</string>
+    <string name="edit_amount_label">Amount (CAD)</string>
+    <string name="edit_amount_error">Enter a valid amount greater than $0.00</string>
+    <string name="edit_account_label">Account</string>
+    <string name="edit_from_account_label">From account</string>
+    <string name="edit_to_account_label">To account</string>
+    <string name="edit_category_label">Category</string>
+    <string name="edit_date_label">Date</string>
+    <string name="edit_note_label">Note</string>
+    <string name="edit_save_changes">Save Changes</string>
+    <string name="edit_copy_entry">Copy Entry</string>
+    <string name="copy_sheet_title">Copy Entry</string>
+    <string name="copy_save_button">Save Copy</string>
+    <string name="edit_delete_entry">Delete Entry</string>
+    <string name="edit_delete_dialog_title">Delete this entry?</string>
+    <string name="edit_delete_dialog_body">This will reverse the entry\'s balance effect and remove it from your local history.</string>
+    <string name="edit_delete_confirm">Delete</string>
+    <string name="dialog_edit_blocked_title">Change blocked</string>
+    <string name="snackbar_entry_updated">Entry updated</string>
+    <string name="snackbar_entry_copied">Entry copied</string>
+    <string name="snackbar_entry_deleted">Entry deleted</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_clear_filter">Clear filter</string>
+
+    <!-- Sheets & Dialogs -->
+    <string name="sheet_category_title">Select category</string>
+    <string name="sheet_note_title">Add a note</string>
+    <string name="sheet_note_hint">What was this for?</string>
+    <string name="sheet_note_save">Save Note</string>
+    <string name="sheet_note_clear">Clear</string>
+    <string name="sheet_account_picker_title">Log entry to</string>
+    <string name="sheet_transfer_from_title">Transfer from</string>
+    <string name="sheet_transfer_to_title">Transfer to</string>
+    <string name="dialog_overdraft_title">Not enough funds</string>
+    <string name="dialog_overdraft_body">%1$s only has %2$s available. Accounts cannot go below $0.00.</string>
+    <string name="dialog_wants_keep_title">Saved — keep goal dipped</string>
+    <string name="dialog_wants_keep_body">This expense dipped %1$s into your %2$s keep goal of %3$s. New balance: %4$s.</string>
+    <string name="dialog_ok">OK</string>
+    <string name="dialog_cancel">Cancel</string>
+    <string name="snackbar_wants_pace_format">Saved · %1$s over today\'s pace — remaining days adjusted</string>
+    <string name="snackbar_saved_format">Saved %1$s</string>
+
+    <!-- Inline Errors -->
+    <string name="error_zero_or_negative">Enter an amount greater than $0.00</string>
+    <string name="error_transfer_same_account">Pick two different accounts</string>
+
+    <!-- Account Roles -->
+    <string name="role_needs">Needs</string>
+    <string name="role_wants">Wants</string>
+    <string name="role_other">Other</string>
+
+    <!-- Status Badges -->
+    <string name="status_green">GREEN</string>
+    <string name="status_amber">AMBER</string>
+    <string name="status_red">RED</string>
+    <string name="status_desc_green">On track today</string>
+    <string name="status_desc_amber">Over today\'s pace</string>
+    <string name="status_desc_red">Dipped %1$s into keep goal</string>
+
+    <!-- Account Cards -->
+    <string name="needs_left_format">%1$s left</string>
+    <string name="needs_usage_format">%1$d%% used · %2$d%% left</string>
+    <string name="needs_spent_this_month">Spent this month</string>
+    <string name="wants_balance_label">Balance</string>
+    <string name="wants_keep_goal_format">Keep goal: %1$s (%2$d%%)</string>
+    <string name="wants_safe_to_spend_format">Today\'s safe-to-spend: %1$s/day</string>
+    <string name="wants_remaining_today_label">Left today</string>
+    <string name="wants_over_today_label">Over today</string>
+    <string name="wants_dipped_label">Dipped into keep goal</string>
+    <string name="other_account_subtitle">Tracked balance</string>
+
+    <!-- Onboarding Step 1 -->
+    <string name="onboarding_step_1_badge">STEP 1 OF 2</string>
+    <string name="onboarding_step_2_badge">STEP 2 OF 2</string>
+    <string name="onboarding_step_1_title">Set up your accounts</string>
+    <string name="onboarding_step_1_subtitle">Enter starting CAD balances. Everything stays privately on your device.</string>
+    <string name="onboarding_account_name_label">Account name</string>
+    <string name="onboarding_balance_label">Starting balance (CAD)</string>
+    <string name="onboarding_balance_error">Enter a valid amount (max 2 decimals)</string>
+    <string name="onboarding_name_error">Account name is required</string>
+    <string name="onboarding_role_label">Role</string>
+    <string name="onboarding_add_account">Add Account</string>
+    <string name="onboarding_remove_account">Remove account</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_min_account_note">Keep at least one account to continue.</string>
+
+    <!-- Onboarding Step 2 -->
+    <string name="onboarding_step_2_title">How much do you want to keep?</string>
+    <string name="onboarding_step_2_subtitle">Set the percentage of your Wants starting balance you want to protect this month.</string>
+    <string name="onboarding_keep_percent_label">Keep goal</string>
+    <string name="onboarding_preview_heading">Live preview</string>
+    <string name="onboarding_preview_keep_target">Keep target</string>
+    <string name="onboarding_preview_spendable_pool">Spendable pool</string>
+    <string name="onboarding_preview_safe_per_day">Today\'s safe-to-spend</string>
+    <string name="onboarding_preview_per_day_format">%1$s/day</string>
+    <string name="onboarding_no_wants_title">No Wants account assigned</string>
+    <string name="onboarding_no_wants_body">You didn\'t assign the Wants role to an account, so daily keep pacing is skipped for now. You can finish setup anytime.</string>
+    <string name="onboarding_finish">Finish &amp; Start</string>
+
+    <!-- Placeholders -->
+    <string name="history_placeholder_title">Coming in Stage 2/3</string>
+    <string name="history_placeholder_subtitle">Transaction history and category breakdowns will appear here.</string>
+    <string name="settings_placeholder_title">Coming in Stage 2/3</string>
+    <string name="settings_placeholder_subtitle">Category management, account editing, and monthly controls are on the way.</string>
+    <string name="settings_reset_onboarding">Reset Onboarding</string>
+    <string name="settings_reset_dialog_title">Reset onboarding?</string>
+    <string name="settings_reset_dialog_body">This will clear your local accounts and transactions and restart the 2-step setup flow.</string>
+    <string name="settings_reset_confirm">Reset</string>
+    <string name="settings_reset_cancel">Cancel</string>
+    <string name="settings_local_storage_note">100% offline · Saved locally as JSON</string>
+
+    <!-- Stage 4 Settings, Categories, Accounts, Backup & Rollover -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_keep_goal">Wants Keep Goal</string>
+    <string name="settings_keep_goal_no_wants">No account currently uses the Wants role. Assign one below to enable daily keep-goal pacing.</string>
+    <string name="settings_section_accounts">Accounts</string>
+    <string name="settings_add_account">Add Account</string>
+    <string name="settings_edit_account_title">Edit account</string>
+    <string name="settings_add_account_title">Add account</string>
+    <string name="settings_account_role_note">Role sets which math and categories apply on Home. Existing History entries keep their saved categories.</string>
+    <string name="settings_delete_account_blocked_title">Cannot delete account</string>
+    <string name="settings_delete_last_account_body">You must keep at least one account.</string>
+    <string name="settings_delete_referenced_account_body">This account is referenced by %1$d History or Transfer entries and cannot be deleted.</string>
+    <string name="settings_delete_account_confirm_title">Delete account?</string>
+    <string name="settings_delete_account_confirm_body">Remove %1$s? No transactions reference it.</string>
+    <string name="settings_section_categories">Categories</string>
+    <string name="settings_categories_hint">Needs, Wants, and Income are fixed groups. Customize subcategories inside each group.</string>
+    <string name="settings_add_subcategory">Add Subcategory</string>
+    <string name="settings_rename_subcategory">Rename subcategory</string>
+    <string name="settings_subcategory_name_label">Subcategory name</string>
+    <string name="settings_subcategory_duplicate_error">That subcategory already exists in this group.</string>
+    <string name="settings_subcategory_empty_error">Enter a subcategory name.</string>
+    <string name="settings_delete_subcategory_title">Delete subcategory?</string>
+    <string name="settings_delete_subcategory_reassign_body">%1$d existing entries use \"%2$s\". They will be safely moved to \"%3$s\".</string>
+    <string name="settings_delete_subcategory_unused_body">Remove \"%1$s\"? No entries currently use it.</string>
+    <string name="settings_section_backup">Backup &amp; Restore</string>
+    <string name="settings_export_backup">Export Backup</string>
+    <string name="settings_import_backup">Import Backup</string>
+    <string name="settings_backup_hint">Save or restore a local JSON snapshot using Android\'s file picker. Zero cloud uploads.</string>
+    <string name="settings_restore_confirm_title">Replace current data with backup?</string>
+    <string name="settings_restore_confirm_body">This backup has %1$d accounts and %2$d entries from %3$s. Your current local data will be replaced.</string>
+    <string name="settings_restore_confirm_button">Replace Data</string>
+    <string name="settings_restore_error_title">Invalid backup file</string>
+    <string name="settings_section_app_data">App Data</string>
+    <string name="settings_active_month_label">Active month</string>
+    <string name="settings_entries_count_label">Saved entries</string>
+    <string name="settings_preview_rollover">Preview Month Rollover</string>
+    <string name="settings_reset_all_button">Reset Onboarding &amp; Data</string>
+    <string name="settings_reset_step2_title">Are you absolutely sure?</string>
+    <string name="settings_reset_step2_body">This permanently erases all %1$d saved entries and accounts on this device. Export a backup first if you want to keep them.</string>
+    <string name="settings_reset_step2_confirm">Erase Everything</string>
+    <string name="rollover_title">Welcome to %1$s</string>
+    <string name="rollover_subtitle">Here is how %1$s wrapped up before starting the new month.</string>
+    <string name="rollover_preview_badge">PREVIEW MODE · NO DATA CHANGED</string>
+    <string name="rollover_keep_met">Keep goal met</string>
+    <string name="rollover_keep_dipped_format">Dipped %1$s into keep goal</string>
+    <string name="rollover_make_transfer_first">Make a Transfer first</string>
+    <string name="rollover_start_month_format">Start %1$s</string>
+    <string name="rollover_close_preview">Close Preview</string>
+    <string name="snackbar_backup_exported">Backup exported</string>
+    <string name="snackbar_backup_restored">Backup restored</string>
+    <string name="snackbar_month_started_format">Started %1$s</string>
+    <string name="cd_edit_item">Edit</string>
+    <string name="cd_delete_item">Delete</string>
+    <string name="cd_expand_section">Expand section</string>
+    <string name="cd_collapse_section">Collapse section</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_cadence_icon">Cadence budget logo</string>
+    <string name="cd_needs_icon">Needs account</string>
+    <string name="cd_wants_icon">Wants account</string>
+    <string name="cd_other_icon">Other account</string>
+    <string name="cd_offline_badge">Stored offline</string>
+    <string name="cd_backspace">Backspace</string>
+    <string name="cd_clear_amount">Clear amount</string>
+    <string name="cd_swap_accounts">Swap transfer accounts</string>
+    <string name="cd_pick_date">Pick transaction date</string>
+    <string name="cd_edit_note">Add or edit note</string>
+    <string name="cd_pick_category">Pick category</string>
+
+    <!-- Stage 4.1 Appearance Settings -->
+    <string name="settings_section_appearance">Appearance</string>
+    <string name="appearance_preview_label">Live preview</string>
+    <string name="appearance_preview_amount">$496.00</string>
+    <string name="appearance_preview_button">Save</string>
+    <string name="appearance_theme_mode">Theme Mode</string>
+    <string name="theme_oled_black">OLED Black</string>
+    <string name="theme_soft_dark">Soft Dark</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_system">System</string>
+    <string name="appearance_accent_color">Accent Color</string>
+    <string name="accent_emerald">Emerald</string>
+    <string name="accent_crimson">Crimson</string>
+    <string name="accent_cyan">Cyan</string>
+    <string name="accent_violet">Violet</string>
+    <string name="accent_amber">Amber</string>
+    <string name="accent_dynamic">Dynamic</string>
+    <string name="appearance_card_style">Card Style</string>
+    <string name="card_style_minimal">Minimal</string>
+    <string name="card_style_outlined_accent">Outlined</string>
+    <string name="card_style_tonal">Tonal</string>
+    <string name="appearance_corner_style">Corners</string>
+    <string name="corner_sharp">Sharp</string>
+    <string name="corner_balanced">Balanced</string>
+    <string name="corner_pill">Pill</string>
+    <string name="appearance_amount_font">Amount Font</string>
+    <string name="font_tabular_mono">Tabular Mono</string>
+    <string name="font_clean_sans">Clean Sans</string>
+    <string name="appearance_reset">Reset Appearance</string>
+    <string name="cd_accent_selected">Selected accent color</string>
+
+    <!-- Stage 4.2 History Analytics & Charts -->
+    <string name="history_view_list">List</string>
+    <string name="history_view_charts">Charts</string>
+    <string name="charts_period_this_month">This Month</string>
+    <string name="charts_period_last_month">Last Month</string>
+    <string name="charts_period_all_time">All Time</string>
+    <string name="charts_group_wants">Wants</string>
+    <string name="charts_group_needs">Needs</string>
+    <string name="charts_group_income">Income</string>
+    <string name="charts_breakdown_title">Subcategory Breakdown</string>
+    <string name="charts_breakdown_total_spent">Total spent</string>
+    <string name="charts_breakdown_total_earned">Total earned</string>
+    <string name="charts_transfers_excluded_note">Transfers are excluded from spending and income totals.</string>
+    <string name="charts_breakdown_empty_title">No data for this period</string>
+    <string name="charts_breakdown_empty_subtitle">Log %1$s entries to see your subcategory breakdown.</string>
+    <string name="charts_daily_wants_title">Daily Wants Spending</string>
+    <string name="charts_pace_label_format">Pace: %1$s/day</string>
+    <string name="charts_today_pill_format">Today: %1$s</string>
+    <string name="charts_avg_pill_format">Avg: %1$s/day</string>
+    <string name="charts_today_marker">Today</string>
+    <string name="charts_daily_no_wants_account">Assign a Wants account in Settings to track daily pace.</string>
+    <string name="charts_daily_empty_month_format">No Wants expenses logged in %1$s.</string>
+    <string name="charts_daily_tooltip_format">%1$s: %2$s</string>
+    <string name="charts_daily_tooltip_with_limit_format">%1$s: %2$s (limit %3$s)</string>
+    <string name="charts_daily_status_on_pace">On pace</string>
+    <string name="charts_daily_status_over_pace">Over pace</string>
+    <string name="charts_daily_status_below_keep">Below keep goal</string>
+    <string name="charts_daily_status_upcoming">Upcoming</string>
+    <string name="charts_tap_bar_hint">Tap a bar to inspect that day</string>
+    <string name="charts_tap_row_hint">Tap a row to view its entries</string>
+    <string name="charts_legend_on_pace">On pace</string>
+    <string name="charts_legend_over_pace">Over pace</string>
+    <string name="charts_legend_below_keep">Below keep</string>
+
+    <!-- Favorites Speed-Dial -->
+    <string name="favorites_pill">Favorites</string>
+    <string name="favorites_header_account_format">Favorites · %1$s (%2$s)</string>
+    <string name="favorites_header_all_accounts">Favorites · All Accounts</string>
+    <string name="favorites_other_accounts_header">Other accounts</string>
+    <string name="favorites_add_button">Add</string>
+    <string name="favorites_empty_state">No favorites yet. Tap + Add or save one from History.</string>
+    <string name="favorites_helper_hint">Tap to log today · Pencil to load into keypad</string>
+    <string name="favorites_editor_add_title">Add Favorite</string>
+    <string name="favorites_editor_edit_title">Edit Favorite</string>
+    <string name="favorites_label_field">Label</string>
+    <string name="favorites_label_hint">e.g. McD\'s #2</string>
+    <string name="favorites_label_error">Enter a short label for this favorite</string>
+    <string name="favorites_save_button">Save Favorite</string>
+    <string name="favorites_save_as_button">Save as Favorite</string>
+    <string name="favorites_save_as_title">Save as Favorite</string>
+    <string name="favorites_save_as_body">Create a reusable template from this entry without changing History.</string>
+    <string name="settings_section_favorites">Favorites</string>
+    <string name="settings_favorites_hint">Reusable quick-log templates. Editing or deleting them never alters saved History.</string>
+    <string name="settings_favorites_empty">No favorites saved yet.</string>
+    <string name="settings_delete_favorite_title">Delete favorite?</string>
+    <string name="settings_delete_favorite_body">Remove \"%1$s\"? Your existing History entries will not be affected.</string>
+    <string name="settings_delete_account_favorites_warning">This will also remove %1$d linked favorite(s) referencing %2$s.</string>
+    <string name="settings_delete_subcategory_favorites_note">Also reassigns %1$d linked favorite(s) to \"%2$s\".</string>
+    <string name="snackbar_favorite_logged_format">Logged %1$s (%2$s)</string>
+    <string name="snackbar_favorite_logged_over_format">Logged %1$s (%2$s) · Over pace</string>
+    <string name="snackbar_favorite_saved_format">Saved favorite \"%1$s\"</string>
+    <string name="snackbar_undone">Entry undone</string>
+    <string name="snackbar_action_undo">Undo</string>
+    <string name="dialog_keep_it">Keep It</string>
+    <string name="cd_open_favorites">Open favorites</string>
+    <string name="cd_load_favorite_keypad">Load favorite into keypad</string>
+    <string name="cd_move_favorite_up">Move favorite up</string>
+    <string name="cd_move_favorite_down">Move favorite down</string>
+    <string name="cd_navigate_back">Back</string>
+
+    <!-- Home-screen Dashboard Widget -->
+    <string name="widget_dashboard_label">Cadence Dashboard</string>
+    <string name="widget_dashboard_description">Wants daily pacing, Needs &amp; Wants progress, recent activity, and quick entry actions.</string>
+    <string name="widget_header_default">CADENCE · SAFE TO SPEND</string>
+    <string name="widget_header_total">CADENCE · TOTAL BALANCE</string>
+    <string name="widget_header_setup">CADENCE</string>
+    <string name="widget_setup_prompt">Tap to set up accounts</string>
+    <string name="widget_status_on_track">ON TRACK</string>
+    <string name="widget_status_over_pace">OVER PACE</string>
+    <string name="widget_status_keep_dipped">KEEP DIPPED</string>
+    <string name="widget_recent_activity_header">RECENT ACTIVITY</string>
+    <string name="widget_recent_empty">No recent entries yet</string>
+    <string name="widget_action_add_needs">+ Needs</string>
+    <string name="widget_action_add_wants">+ Wants</string>
+    <string name="widget_action_add_transfer">+ Transfer</string>
+    <string name="widget_action_favorites">Favorites</string>
+    <string name="widget_cd_add_needs">Log Needs expense</string>
+    <string name="widget_cd_add_wants">Log Wants expense</string>
+    <string name="widget_cd_add_transfer">Log account transfer</string>
+    <string name="widget_cd_favorites">Open favorites</string>
+</resources>

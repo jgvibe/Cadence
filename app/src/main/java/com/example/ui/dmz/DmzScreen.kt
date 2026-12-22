@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -89,6 +90,7 @@ fun DmzScreen(
   onSelectSubTab: (DmzSubTab) -> Unit = {},
   onAddTally: (Long) -> Unit = {},
   onUndoTally: () -> Unit = {},
+  onOpenRecurringWizard: () -> Unit = {},
   onSheetOpenChange: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -147,7 +149,7 @@ fun DmzScreen(
         .fillMaxSize()
         .widthIn(max = 560.dp),
     ) {
-      // Screen title + compact Bills | Tallies segmented toggle (strictly no "+" button inside The DMZ)
+      // Screen title + direct "+ Add" button (Bills view) + compact Bills | Tallies toggle
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -159,11 +161,57 @@ fun DmzScreen(
           text = stringResource(R.string.dmz_title),
           style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
           color = cs.onBackground,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
         )
-        DmzSubTabToggle(
-          selectedTab = state.dmzSubTab,
-          onSelectTab = onSelectSubTab,
-        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          if (state.dmzSubTab == DmzSubTab.BILLS) {
+            Surface(
+              shape = tokens.chipShape,
+              color = cs.primaryContainer,
+              border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.5f)),
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(tokens.chipShape)
+                .clickable {
+                  haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  onOpenRecurringWizard()
+                }
+                .testTag("dmz_add_recurring_button"),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.Add,
+                  contentDescription = stringResource(R.string.cd_open_recurring_wizard),
+                  tint = cs.primary,
+                  modifier = Modifier.size(16.dp),
+                )
+                Text(
+                  text = stringResource(R.string.dmz_add_button),
+                  style = MaterialTheme.typography.labelMedium.copy(
+                    color = cs.primary,
+                    fontWeight = FontWeight.SemiBold,
+                  ),
+                  maxLines = 1,
+                  softWrap = false,
+                )
+              }
+            }
+          }
+          DmzSubTabToggle(
+            selectedTab = state.dmzSubTab,
+            onSelectTab = onSelectSubTab,
+          )
+        }
       }
 
       if (state.dmzSubTab == DmzSubTab.TALLIES) {
@@ -573,14 +621,12 @@ private fun DmzItemCard(
         verticalAlignment = Alignment.Top,
       ) {
         Column(
-          modifier = Modifier
-            .weight(1f)
-            .padding(end = 10.dp),
+          modifier = Modifier.weight(1f),
           verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
           Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Text(
               text = item.name,
@@ -591,6 +637,7 @@ private fun DmzItemCard(
               modifier = Modifier.weight(1f, fill = false),
             )
             if (item.isBnpl && item.remainingCount != null) {
+              Spacer(modifier = Modifier.width(10.dp))
               DmzRemainingCountPill(
                 remainingCount = item.remainingCount,
                 modifier = Modifier.testTag("dmz_remaining_count_badge_${item.id}"),
@@ -618,6 +665,8 @@ private fun DmzItemCard(
             overflow = TextOverflow.Ellipsis,
           )
         }
+
+        Spacer(modifier = Modifier.width(12.dp))
 
         Column(
           horizontalAlignment = Alignment.End,

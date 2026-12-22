@@ -147,7 +147,7 @@
     <string name="onboarding_step_1_badge">STEP 1 OF 2</string>
     <string name="onboarding_step_2_badge">STEP 2 OF 2</string>
     <string name="onboarding_step_1_title">Set up your accounts</string>
-    <string name="onboarding_step_1_subtitle">Enter starting CAD balances. Everything stays privately on your device.</string>
+    <string name="onboarding_step_1_subtitle">Enter starting CAD balances.</string>
     <string name="onboarding_account_name_label">Account name</string>
     <string name="onboarding_balance_label">Starting balance (CAD)</string>
     <string name="onboarding_balance_error">Enter a valid amount (max 2 decimals)</string>
@@ -388,8 +388,9 @@
     <string name="dmz_action_push_back">PUSH BACK</string>
     <string name="dmz_action_edit">Edit</string>
     <string name="dmz_action_delete">Delete</string>
+    <string name="dmz_add_button">Add</string>
     <string name="dmz_empty_title">All clear in The DMZ</string>
-    <string name="dmz_empty_subtitle">Use the recurring icon on the Numpad to stage a bill or BNPL plan.</string>
+    <string name="dmz_empty_subtitle">Tap + Add above or the recurring icon on the Numpad to stage a bill or BNPL plan.</string>
     <string name="dmz_alert_pill">(!)</string>
     <string name="cd_dmz_alert_pill">View due or overdue items in The DMZ</string>
     <string name="cd_open_recurring_wizard">Add recurring bill or BNPL</string>

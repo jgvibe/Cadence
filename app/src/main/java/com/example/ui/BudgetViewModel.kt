@@ -1154,11 +1154,17 @@ class BudgetViewModel(
     val today = LocalDate.now()
     val timestamp = BudgetEntryRules.timestampForDate(selectedDate = today, today = today)
     val newTxId = UUID.randomUUID().toString()
+    val typedAmountCents = if (!current.isAmountPrefilled) {
+      CurrencyFormatter.parseCadToCents(current.rawExpression)?.takeIf { it > 0L }
+    } else {
+      null
+    }
+    val effectiveAmountCents = typedAmountCents ?: favorite.amountCents
 
     val result = BudgetEntryRules.applyTransaction(
       data = current.data,
       type = favorite.type,
-      amountCents = favorite.amountCents,
+      amountCents = effectiveAmountCents,
       accountId = favorite.accountId,
       toAccountId = favorite.toAccountId,
       categoryId = favorite.categoryId,
@@ -1211,14 +1217,14 @@ class BudgetViewModel(
           is EntryWarning.WantsPaceOver -> EntrySnackbarEvent.FavoriteLogged(
             id = ++snackbarCounter,
             label = favorite.label,
-            amountCents = favorite.amountCents,
+            amountCents = effectiveAmountCents,
             overPace = true,
             undoTransactionId = newTxId,
           )
           is EntryWarning.None -> EntrySnackbarEvent.FavoriteLogged(
             id = ++snackbarCounter,
             label = favorite.label,
-            amountCents = favorite.amountCents,
+            amountCents = effectiveAmountCents,
             overPace = false,
             undoTransactionId = newTxId,
           )
@@ -1230,6 +1236,8 @@ class BudgetViewModel(
           data = updatedData,
           selectedTab = current.selectedTab,
           previous = current,
+          overrideRawExpression = if (typedAmountCents != null) "" else null,
+          overrideIsAmountPrefilled = if (typedAmountCents != null) true else null,
           overrideFeedbackDialog = dialog,
           overrideSnackbarEvent = snackbar,
         )
@@ -1299,7 +1307,12 @@ class BudgetViewModel(
     val validCategoryId = favorite.categoryId?.takeIf { id -> scoped.any { it.id == id } }
       ?: BudgetEntryRules.defaultCategoryId(current.data.categories, targetAccount.role, favorite.type)
 
-    val formattedAmount = String.format(Locale.ROOT, "%.2f", favorite.amountCents / 100.0)
+    val preserveTypedAmount = !current.isAmountPrefilled && current.hasNonZeroAmount
+    val nextRawExpression = if (preserveTypedAmount) {
+      current.rawExpression
+    } else {
+      String.format(Locale.ROOT, "%.2f", favorite.amountCents / 100.0)
+    }
     _uiState.value = current.copy(
       selectedTab = MainTab.HOME,
       isSettingsOpen = false,
@@ -1309,8 +1322,8 @@ class BudgetViewModel(
       transferFromId = nextTransferFrom,
       transferToId = nextTransferTo,
       selectedCategoryId = if (favorite.type == TransactionType.TRANSFER) null else validCategoryId,
-      rawExpression = formattedAmount,
-      isAmountPrefilled = true,
+      rawExpression = nextRawExpression,
+      isAmountPrefilled = !preserveTypedAmount,
       inlineError = null,
       noteText = favorite.note,
       selectedDate = LocalDate.now(),

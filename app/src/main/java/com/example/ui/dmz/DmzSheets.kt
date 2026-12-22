@@ -311,7 +311,6 @@ fun DmzEditItemSheet(
   var intervalUnit by remember(item.id) { mutableStateOf(item.intervalUnit) }
   var baseAmountInput by remember(item.id) { mutableStateOf(CurrencyFormatter.formatEditable(item.baseAmountCents)) }
   var currentDueInput by remember(item.id) { mutableStateOf(CurrencyFormatter.formatEditable(item.currentDueAmountCents)) }
-  var stackedCountInput by remember(item.id) { mutableStateOf(item.stackedCount.toString()) }
   var remainingCountInput by remember(item.id) { mutableStateOf((item.remainingCount ?: 1).toString()) }
   var remainingTotalInput by remember(item.id) {
     mutableStateOf(
@@ -327,7 +326,6 @@ fun DmzEditItemSheet(
   val parsedBase = CurrencyFormatter.parseCadToCents(baseAmountInput) ?: 0L
   val parsedCurrentDue = CurrencyFormatter.parseCadToCents(currentDueInput) ?: 0L
   val parsedInterval = intervalCountInput.toIntOrNull() ?: 0
-  val parsedStacked = (stackedCountInput.toIntOrNull() ?: 1).coerceAtLeast(1)
   val parsedRemCount = remainingCountInput.toIntOrNull() ?: 0
   val parsedRemTotal = CurrencyFormatter.parseCadToCents(remainingTotalInput) ?: 0L
 
@@ -488,29 +486,15 @@ fun DmzEditItemSheet(
           }
         }
 
-        Row(
+        OutlinedTextField(
+          value = intervalCountInput,
+          onValueChange = { raw -> intervalCountInput = raw.filter { it.isDigit() }.take(3) },
+          label = { Text("Every") },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          shape = tokens.smallShape,
           modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          OutlinedTextField(
-            value = stackedCountInput,
-            onValueChange = { raw -> stackedCountInput = raw.filter { it.isDigit() }.take(2) },
-            label = { Text("Stacked") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            shape = tokens.smallShape,
-            modifier = Modifier.weight(0.8f),
-          )
-          OutlinedTextField(
-            value = intervalCountInput,
-            onValueChange = { raw -> intervalCountInput = raw.filter { it.isDigit() }.take(3) },
-            label = { Text("Every") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            shape = tokens.smallShape,
-            modifier = Modifier.weight(0.8f),
-          )
-        }
+        )
 
         FlowRow(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -712,7 +696,7 @@ fun DmzEditItemSheet(
               intervalUnit = intervalUnit,
               baseAmountCents = parsedBase,
               currentDueAmountCents = parsedCurrentDue,
-              stackedCount = parsedStacked,
+              stackedCount = item.stackedCount.coerceAtLeast(1),
               remainingCount = if (type == DmzItemType.BNPL) parsedRemCount.coerceAtLeast(1) else null,
               remainingTotalCents = if (type == DmzItemType.BNPL) parsedRemTotal.coerceAtLeast(parsedCurrentDue) else null,
               hasInterest = type == DmzItemType.BNPL && hasInterest,

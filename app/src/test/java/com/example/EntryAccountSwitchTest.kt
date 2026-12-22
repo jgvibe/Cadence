@@ -159,4 +159,38 @@ class EntryAccountSwitchTest {
     main = vm.uiState.value as BudgetUiState.Main
     assertEquals(TransactionType.TRANSFER, main.transactionType)
   }
+
+  @Test
+  fun `favorites preserve user-typed non-zero amount and apply preset amount when numpad is zero`() {
+    val vm = createLoadedViewModel()
+
+    // 1. Numpad at $0.00 -> loading favorite applies its default $125.00
+    vm.loadFavoriteIntoKeypad("fav_income")
+    var main = vm.uiState.value as BudgetUiState.Main
+    assertEquals("125.00", main.rawExpression)
+    assertTrue(main.isAmountPrefilled)
+
+    // 2. User types a custom non-zero amount ($42.50) -> loading favorite preserves "42.50"
+    vm.onClearAmountPressed()
+    "42.50".forEach { ch ->
+      if (ch == '.') vm.onDecimalPressed() else vm.onDigitPressed(ch)
+    }
+    vm.loadFavoriteIntoKeypad("fav_income")
+    main = vm.uiState.value as BudgetUiState.Main
+    assertEquals("42.50", main.rawExpression)
+    assertEquals(TransactionType.INCOME, main.transactionType)
+    assertEquals("acc_wants", main.loggingAccountId)
+    assertEquals("cat_income_paypal", main.selectedCategoryId)
+
+    // 3. Instant-logging a favorite while a non-zero typed amount ($18.75) is on the numpad uses $18.75
+    vm.onClearAmountPressed()
+    "18.75".forEach { ch ->
+      if (ch == '.') vm.onDecimalPressed() else vm.onDigitPressed(ch)
+    }
+    assertTrue(vm.logFavoriteInstant("fav_income"))
+    main = vm.uiState.value as BudgetUiState.Main
+    assertEquals(1, main.data.transactions.size)
+    assertEquals(1875L, main.data.transactions.first().amountCents)
+    assertEquals("", main.rawExpression)
+  }
 }

@@ -367,6 +367,7 @@ private fun CadenceApp(
                 onSelectSubTab = viewModel::selectDmzSubTab,
                 onAddTally = viewModel::addTallyEntry,
                 onUndoTally = viewModel::undoLastTallyEntry,
+                onOpenRecurringWizard = viewModel::openRecurringWizard,
                 onSheetOpenChange = { dmzSheetOpen = it },
                 modifier = Modifier.fillMaxSize(),
               )
@@ -490,7 +491,7 @@ private fun CadenceApp(
           }
         }
 
-        // Full-screen Recurring Setup Wizard overlay (sole entry from Numpad; preserves Numpad on cancel)
+        // Full-screen Recurring Setup Wizard overlay (entry from Numpad or DMZ Bills; preserves Numpad on cancel)
         AnimatedVisibility(
           visible = uiState.isRecurringWizardOpen,
           enter = fadeIn(tween(180)),

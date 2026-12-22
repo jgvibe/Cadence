@@ -40,7 +40,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -330,23 +329,6 @@ private fun OnboardingStepOneContent(
           style = MaterialTheme.typography.bodyMedium,
           color = tokens.textSecondary,
         )
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.Lock,
-            contentDescription = stringResource(R.string.cd_offline_badge),
-            tint = tokens.textTertiary,
-            modifier = Modifier.size(14.dp),
-          )
-          Text(
-            text = stringResource(R.string.settings_local_storage_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = tokens.textTertiary,
-          )
-        }
       }
     }
 

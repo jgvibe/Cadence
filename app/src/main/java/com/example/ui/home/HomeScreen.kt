@@ -38,7 +38,6 @@ import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Settings
@@ -76,6 +75,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -395,10 +395,10 @@ fun HomeScreen(
               modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
             ) {
               Icon(
-                imageVector = Icons.Outlined.EventRepeat,
+                painter = painterResource(R.drawable.ic_custom_split),
                 contentDescription = null,
                 tint = cs.primary,
-                modifier = Modifier.size(17.dp),
+                modifier = Modifier.size(18.dp),
               )
             }
           }

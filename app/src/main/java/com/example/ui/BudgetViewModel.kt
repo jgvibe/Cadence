@@ -12,9 +12,13 @@ import com.example.domain.BriefSnapshot
 import com.example.domain.BudgetEntryRules
 import com.example.domain.BudgetMathCalculator
 import com.example.domain.CategoryMutationResult
+import com.example.alerts.DmzAlertScheduler
+import com.example.alerts.DmzDataChangeBus
 import com.example.domain.DateRangePreset
 import com.example.domain.DmzBnplHorizonSummary
 import com.example.domain.DmzEngine
+import com.example.domain.DmzPayExecutionResult
+import com.example.domain.DmzPaymentExecutor
 import com.example.domain.DmzPaymentResult
 import com.example.domain.EntryWarning
 import com.example.domain.FavoriteMutationResult
@@ -52,6 +56,7 @@ import com.example.ui.dmz.RecurringWizardSubmission
 import com.example.ui.theme.CadenceAppearance
 import com.example.util.CurrencyFormatter
 import com.example.widget.WidgetLaunchAction
+import com.example.widget.WidgetRolloverScheduler
 import com.example.widget.WidgetUpdater
 import java.time.LocalDate
 import java.time.YearMonth
@@ -216,6 +221,8 @@ sealed interface BudgetUiState {
       0L, 0L, 0, 0, 0L, 0L, 0L, 0L, WantsBudgetStatus.GREEN, 0L, 1, "", 20,
     ),
     val openFavoritesRequestId: Long = 0L,
+    val openTallyCustomRequestId: Long = 0L,
+    val openTallyHistoryRequestId: Long = 0L,
     // The DMZ quarantined recurring & BNPL state
     val isRecurringWizardOpen: Boolean = false,
     val dmzSubTab: DmzSubTab = DmzSubTab.BILLS,
@@ -306,7 +313,10 @@ class BudgetViewModel(
   private var cachedData: BudgetData? = null
   private var snackbarCounter = 0L
   private var favoritesRequestCounter = 0L
+  private var tallyCustomRequestCounter = 0L
+  private var tallyHistoryRequestCounter = 0L
   private var pendingWidgetAction: WidgetLaunchAction? = null
+  private var pendingOpenDmz: Boolean = false
   private var lastFavoriteLogAtMs = 0L
   private var favoriteLogInFlight = false
   private var dmzRefreshInFlight = false
@@ -314,6 +324,15 @@ class BudgetViewModel(
 
   init {
     loadData()
+    viewModelScope.launch {
+      DmzDataChangeBus.events.collect {
+        syncFromDiskIfChanged()
+      }
+    }
+  }
+
+  private fun rescheduleDmzAlerts(data: BudgetData) {
+    runCatching { DmzAlertScheduler.rescheduleAll(getApplication(), data) }
   }
 
   private fun syncAppearanceFromData(data: BudgetData) {
@@ -331,16 +350,43 @@ class BudgetViewModel(
       val data = repository.load()
       cachedData = data
       syncAppearanceFromData(data)
+      rescheduleDmzAlerts(data)
+      runCatching { WidgetRolloverScheduler.scheduleNextMidnight(getApplication()) }
       if (data.settings.onboardingComplete && data.accounts.isNotEmpty()) {
-        val baseMain = buildMainState(data = data, selectedTab = MainTab.HOME)
+        val initialTab = if (pendingOpenDmz) MainTab.DMZ else MainTab.HOME
+        val shouldOpenDmz = pendingOpenDmz
+        pendingOpenDmz = false
+        val baseMain = buildMainState(data = data, selectedTab = initialTab).let { state ->
+          if (shouldOpenDmz) state.copy(dmzSubTab = DmzSubTab.BILLS) else state
+        }
         val pending = pendingWidgetAction
         pendingWidgetAction = null
         val resolvedMain = if (pending != null) applyWidgetAction(baseMain, pending) else baseMain
         _uiState.value = maybeAttachRolloverDialog(resolvedMain)
       } else {
         pendingWidgetAction = null
+        pendingOpenDmz = false
         _uiState.value = createInitialOnboardingState(
           wantsKeepPercent = data.settings.wantsKeepPercent,
+        )
+      }
+    }
+  }
+
+  private fun syncFromDiskIfChanged() {
+    val current = _uiState.value as? BudgetUiState.Main ?: return
+    viewModelScope.launch {
+      val diskData = repository.load()
+      if (diskData != cachedData && diskData.settings.onboardingComplete && diskData.accounts.isNotEmpty()) {
+        cachedData = diskData
+        syncAppearanceFromData(diskData)
+        val latest = _uiState.value as? BudgetUiState.Main ?: current
+        _uiState.value = maybeAttachRolloverDialog(
+          buildMainState(
+            data = diskData,
+            selectedTab = latest.selectedTab,
+            previous = latest,
+          ),
         )
       }
     }
@@ -385,7 +431,30 @@ class BudgetViewModel(
         state
       }
     }
+    syncFromDiskIfChanged()
     runCatching { WidgetUpdater.refresh(getApplication()) }
+    runCatching { WidgetRolloverScheduler.scheduleNextMidnight(getApplication()) }
+  }
+
+  fun openDmzFromNotification() {
+    when (val current = _uiState.value) {
+      is BudgetUiState.Main -> {
+        _uiState.value = current.copy(
+          selectedTab = MainTab.DMZ,
+          dmzSubTab = DmzSubTab.BILLS,
+          isSettingsOpen = false,
+          isRecurringWizardOpen = false,
+          editingTransaction = null,
+        )
+        syncFromDiskIfChanged()
+      }
+      is BudgetUiState.Loading -> {
+        pendingOpenDmz = true
+      }
+      is BudgetUiState.Onboarding -> {
+        pendingOpenDmz = false
+      }
+    }
   }
 
   fun handleWidgetLaunchAction(action: WidgetLaunchAction) {
@@ -393,6 +462,14 @@ class BudgetViewModel(
     when (current) {
       is BudgetUiState.Main -> {
         _uiState.value = applyWidgetAction(current, action)
+        if (
+          action == WidgetLaunchAction.OpenDmzBills ||
+          action == WidgetLaunchAction.OpenDmzTallies ||
+          action == WidgetLaunchAction.OpenDmzTallyCustom ||
+          action == WidgetLaunchAction.OpenDmzTallyHistory
+        ) {
+          syncFromDiskIfChanged()
+        }
       }
       is BudgetUiState.Loading -> {
         pendingWidgetAction = action
@@ -407,6 +484,26 @@ class BudgetViewModel(
     _uiState.update { state ->
       if (state is BudgetUiState.Main && state.openFavoritesRequestId != 0L) {
         state.copy(openFavoritesRequestId = 0L)
+      } else {
+        state
+      }
+    }
+  }
+
+  fun consumeOpenTallyCustomRequest() {
+    _uiState.update { state ->
+      if (state is BudgetUiState.Main && state.openTallyCustomRequestId != 0L) {
+        state.copy(openTallyCustomRequestId = 0L)
+      } else {
+        state
+      }
+    }
+  }
+
+  fun consumeOpenTallyHistoryRequest() {
+    _uiState.update { state ->
+      if (state is BudgetUiState.Main && state.openTallyHistoryRequestId != 0L) {
+        state.copy(openTallyHistoryRequestId = 0L)
       } else {
         state
       }
@@ -468,6 +565,88 @@ class BudgetViewModel(
         editingTransaction = tx,
       )
     }
+
+    is WidgetLaunchAction.QuickLogFavorite -> {
+      val favorite = state.data.favorites.firstOrNull { it.id == action.favoriteId }
+      val targetAccount = favorite?.let { fav ->
+        state.data.accounts.firstOrNull { it.id == fav.accountId }
+      }
+      if (favorite == null || targetAccount == null) {
+        prepareQuickExpense(state, AccountRole.WANTS)
+      } else {
+        val nextTransferFrom = if (favorite.type == TransactionType.TRANSFER) {
+          targetAccount.id
+        } else {
+          targetAccount.id
+        }
+        val nextTransferTo = if (favorite.type == TransactionType.TRANSFER) {
+          favorite.toAccountId?.takeIf { id -> id != targetAccount.id && state.data.accounts.any { it.id == id } }
+            ?: state.data.accounts.firstOrNull { it.id != targetAccount.id }?.id
+        } else {
+          state.transferToId?.takeIf { id -> id != targetAccount.id && state.data.accounts.any { it.id == id } }
+            ?: state.data.accounts.firstOrNull { it.id != targetAccount.id }?.id
+        }
+        val scoped = BudgetEntryRules.scopedCategories(
+          allCategories = state.data.categories,
+          accountRole = targetAccount.role,
+          transactionType = favorite.type,
+        )
+        val validCategoryId = favorite.categoryId?.takeIf { id -> scoped.any { it.id == id } }
+          ?: BudgetEntryRules.defaultCategoryId(state.data.categories, targetAccount.role, favorite.type)
+
+        state.copy(
+          selectedTab = MainTab.HOME,
+          isSettingsOpen = false,
+          isRecurringWizardOpen = false,
+          editingTransaction = null,
+          selectedPillId = targetAccount.id,
+          loggingAccountId = targetAccount.id,
+          transactionType = favorite.type,
+          transferFromId = nextTransferFrom,
+          transferToId = nextTransferTo,
+          selectedCategoryId = if (favorite.type == TransactionType.TRANSFER) null else validCategoryId,
+          rawExpression = String.format(Locale.ROOT, "%.2f", favorite.amountCents / 100.0),
+          isAmountPrefilled = true,
+          inlineError = null,
+          noteText = favorite.note,
+          selectedDate = LocalDate.now(),
+        )
+      }
+    }
+
+    WidgetLaunchAction.OpenDmzBills -> state.copy(
+      selectedTab = MainTab.DMZ,
+      dmzSubTab = DmzSubTab.BILLS,
+      isSettingsOpen = false,
+      isRecurringWizardOpen = false,
+      editingTransaction = null,
+    )
+
+    WidgetLaunchAction.OpenDmzTallies -> state.copy(
+      selectedTab = MainTab.DMZ,
+      dmzSubTab = DmzSubTab.TALLIES,
+      isSettingsOpen = false,
+      isRecurringWizardOpen = false,
+      editingTransaction = null,
+    )
+
+    WidgetLaunchAction.OpenDmzTallyCustom -> state.copy(
+      selectedTab = MainTab.DMZ,
+      dmzSubTab = DmzSubTab.TALLIES,
+      isSettingsOpen = false,
+      isRecurringWizardOpen = false,
+      editingTransaction = null,
+      openTallyCustomRequestId = ++tallyCustomRequestCounter,
+    )
+
+    WidgetLaunchAction.OpenDmzTallyHistory -> state.copy(
+      selectedTab = MainTab.DMZ,
+      dmzSubTab = DmzSubTab.TALLIES,
+      isSettingsOpen = false,
+      isRecurringWizardOpen = false,
+      editingTransaction = null,
+      openTallyHistoryRequestId = ++tallyHistoryRequestCounter,
+    )
   }
 
   private fun prepareQuickExpense(
@@ -645,6 +824,8 @@ class BudgetViewModel(
       backupErrorMessage = overrideBackupError,
       briefSnapshot = snapshot,
       openFavoritesRequestId = previous?.openFavoritesRequestId ?: 0L,
+      openTallyCustomRequestId = previous?.openTallyCustomRequestId ?: 0L,
+      openTallyHistoryRequestId = previous?.openTallyHistoryRequestId ?: 0L,
       isRecurringWizardOpen = overrideIsRecurringWizardOpen,
       dmzSubTab = previous?.dmzSubTab ?: DmzSubTab.BILLS,
       dmzSortedItems = dmzSorted,
@@ -1829,6 +2010,56 @@ class BudgetViewModel(
     )
   }
 
+  // --- DMZ Alert Settings Actions ---
+
+  private fun updateDmzAlertSettings(transform: (com.example.model.AppSettings) -> com.example.model.AppSettings) {
+    val current = _uiState.value as? BudgetUiState.Main ?: return
+    val newSettings = transform(current.data.settings)
+    if (newSettings == current.data.settings) return
+
+    val updatedData = current.data.copy(settings = newSettings)
+    cachedData = updatedData
+    _uiState.value = current.copy(data = updatedData)
+    rescheduleDmzAlerts(updatedData)
+    viewModelScope.launch {
+      repository.save(updatedData)
+    }
+  }
+
+  fun updateDmzAlertsEnabled(enabled: Boolean) = updateDmzAlertSettings {
+    it.copy(dmzAlertsEnabled = enabled)
+  }
+
+  fun updateDmzAlertThreeDaysBefore(enabled: Boolean) = updateDmzAlertSettings {
+    it.copy(dmzAlertThreeDaysBefore = enabled)
+  }
+
+  fun updateDmzAlertDayOf(enabled: Boolean) = updateDmzAlertSettings {
+    it.copy(dmzAlertDayOf = enabled)
+  }
+
+  fun updateDmzAlertTime(hour: Int, minute: Int) = updateDmzAlertSettings {
+    it.copy(
+      dmzAlertHour = hour.coerceIn(0, 23),
+      dmzAlertMinute = minute.coerceIn(0, 59),
+    )
+  }
+
+  fun notifyDmzAlertPermissionDenied(message: String) {
+    _uiState.update { state ->
+      if (state is BudgetUiState.Main) {
+        state.copy(
+          snackbarEvent = EntrySnackbarEvent.Info(
+            id = ++snackbarCounter,
+            message = message,
+          ),
+        )
+      } else {
+        state
+      }
+    }
+  }
+
   fun addSubcategory(parentId: String, name: String): CategoryMutationResult {
     val current = _uiState.value as? BudgetUiState.Main ?: return CategoryMutationResult.InvalidParent
     val result = SettingsManager.addSubcategory(current.data, parentId, name)
@@ -2021,6 +2252,7 @@ class BudgetViewModel(
     )
     viewModelScope.launch {
       repository.save(restored)
+      rescheduleDmzAlerts(restored)
     }
   }
 
@@ -2102,6 +2334,7 @@ class BudgetViewModel(
         ),
       )
       viewModelScope.launch { repository.save(updatedData) }
+      rescheduleDmzAlerts(updatedData)
       return
     }
 
@@ -2199,6 +2432,7 @@ class BudgetViewModel(
             overrideSnackbarEvent = snackbar,
           )
           viewModelScope.launch { repository.save(updatedData) }
+          rescheduleDmzAlerts(updatedData)
           return
         }
       }
@@ -2223,62 +2457,46 @@ class BudgetViewModel(
       ),
     )
     viewModelScope.launch { repository.save(updatedData) }
+    rescheduleDmzAlerts(updatedData)
   }
 
   fun payAndLogDmzItem(itemId: String, paidAmountCents: Long): Boolean {
     val current = _uiState.value as? BudgetUiState.Main ?: return false
-    val item = current.data.dmzItems.firstOrNull { it.id == itemId } ?: return false
-
-    val paymentResult = DmzEngine.applyPayment(item, paidAmountCents)
-    if (paymentResult is DmzPaymentResult.InvalidAmount) return false
-
-    val resolvedAccountId = item.accountId.takeIf { id -> current.data.accounts.any { it.id == id } }
-      ?: current.data.accounts.firstOrNull()?.id
-      ?: return false
-    val resolvedCategoryId = item.categoryId?.takeIf { id -> current.data.categories.any { it.id == id } }
-
     val today = LocalDate.now()
-    val timestamp = BudgetEntryRules.timestampForDate(selectedDate = today, today = today)
-    val note = "${item.provider} - ${item.name}"
 
-    val txResult = BudgetEntryRules.applyTransaction(
-      data = current.data,
-      type = TransactionType.EXPENSE,
-      amountCents = paidAmountCents,
-      accountId = resolvedAccountId,
-      toAccountId = null,
-      categoryId = resolvedCategoryId,
-      timestampEpochMillis = timestamp,
-      note = note,
-      today = today,
-    )
+    when (
+      val result = DmzPaymentExecutor.payAndLog(
+        data = current.data,
+        itemId = itemId,
+        paidAmountCents = paidAmountCents,
+        today = today,
+      )
+    ) {
+      DmzPayExecutionResult.ItemNotFound,
+      DmzPayExecutionResult.NoAccountAvailable -> return false
 
-    when (txResult) {
-      is SaveTransactionResult.OverdraftBlocked -> {
-        _uiState.value = current.copy(
-          feedbackDialog = EntryFeedbackDialog.OverdraftBlocked(
-            accountName = txResult.accountName,
-            availableBalanceCents = txResult.availableBalanceCents,
-          ),
-        )
-        return true
-      }
-      is SaveTransactionResult.InvalidAmount, is SaveTransactionResult.InvalidTransferAccounts -> {
+      DmzPayExecutionResult.InvalidAmount -> {
+        if (paidAmountCents <= 0L) return false
         _uiState.value = current.copy(
           feedbackDialog = EntryFeedbackDialog.EditBlocked("Enter a valid amount greater than $0.00."),
         )
         return true
       }
-      is SaveTransactionResult.Success -> {
-        val updatedDmzItems = when (paymentResult) {
-          is DmzPaymentResult.PaidOff -> txResult.updatedData.dmzItems.filterNot { it.id == item.id }
-          is DmzPaymentResult.Updated -> txResult.updatedData.dmzItems.map {
-            if (it.id == item.id) paymentResult.updatedItem else it
-          }
-          DmzPaymentResult.InvalidAmount -> txResult.updatedData.dmzItems
-        }
-        val updatedData = txResult.updatedData.copy(dmzItems = updatedDmzItems)
-        val warning = txResult.warning
+
+      is DmzPayExecutionResult.OverdraftBlocked -> {
+        _uiState.value = current.copy(
+          feedbackDialog = EntryFeedbackDialog.OverdraftBlocked(
+            accountName = result.accountName,
+            availableBalanceCents = result.availableBalanceCents,
+          ),
+        )
+        return true
+      }
+
+      is DmzPayExecutionResult.Success -> {
+        val updatedData = result.updatedData
+        val paymentResult = result.paymentResult
+        val warning = result.warning
         val dialog = if (warning is EntryWarning.WantsKeepDipped) {
           EntryFeedbackDialog.WantsKeepDipped(
             accountName = warning.accountName,
@@ -2313,6 +2531,8 @@ class BudgetViewModel(
           overrideFeedbackDialog = dialog,
           overrideSnackbarEvent = snackbar,
         )
+        runCatching { DmzAlertScheduler.cancelAlertsForItem(getApplication(), itemId) }
+        rescheduleDmzAlerts(updatedData)
         viewModelScope.launch { repository.save(updatedData) }
         return true
       }
@@ -2326,6 +2546,7 @@ class BudgetViewModel(
     val updatedData = current.data.copy(
       dmzItems = current.data.dmzItems.map { if (it.id == reconciledItem.id) reconciledItem else it },
     )
+    rescheduleDmzAlerts(updatedData)
     persistAndRefresh(
       updatedData = updatedData,
       previous = current,
@@ -2360,6 +2581,7 @@ class BudgetViewModel(
         if (recomputed.didMutateItems) {
           repository.save(normalizedData)
         }
+        rescheduleDmzAlerts(normalizedData)
         cachedData = normalizedData
         syncAppearanceFromData(normalizedData)
         val latest = _uiState.value as? BudgetUiState.Main ?: current
@@ -2391,6 +2613,8 @@ class BudgetViewModel(
     val updatedData = current.data.copy(
       dmzItems = current.data.dmzItems.filterNot { it.id == itemId },
     )
+    runCatching { DmzAlertScheduler.cancelAlertsForItem(getApplication(), itemId) }
+    rescheduleDmzAlerts(updatedData)
     persistAndRefresh(
       updatedData = updatedData,
       previous = current,
@@ -2415,7 +2639,7 @@ class BudgetViewModel(
       currentYearMonth = YearMonth.now(),
     )
     if (updatedEntries === current.data.tallyEntries) return
-    persistAndRefresh(
+    persistTallyAndRefresh(
       updatedData = current.data.copy(tallyEntries = updatedEntries),
       previous = current,
     )
@@ -2428,10 +2652,40 @@ class BudgetViewModel(
       currentYearMonth = YearMonth.now(),
     )
     if (updatedEntries.size == current.data.tallyEntries.size) return
-    persistAndRefresh(
+    persistTallyAndRefresh(
       updatedData = current.data.copy(tallyEntries = updatedEntries),
       previous = current,
     )
+  }
+
+  fun deleteTallyEntry(entryId: String) {
+    val current = _uiState.value as? BudgetUiState.Main ?: return
+    val updatedEntries = TallyEngine.deleteEntryInMonth(
+      entries = current.data.tallyEntries,
+      entryId = entryId,
+      currentYearMonth = YearMonth.now(),
+    )
+    if (updatedEntries.size == current.data.tallyEntries.size) return
+    persistTallyAndRefresh(
+      updatedData = current.data.copy(tallyEntries = updatedEntries),
+      previous = current,
+    )
+  }
+
+  private fun persistTallyAndRefresh(
+    updatedData: BudgetData,
+    previous: BudgetUiState.Main,
+  ) {
+    cachedData = updatedData
+    _uiState.value = buildMainState(
+      data = updatedData,
+      selectedTab = previous.selectedTab,
+      previous = previous,
+    )
+    viewModelScope.launch {
+      repository.save(updatedData)
+      WidgetUpdater.refreshTallyOnlySuspend(getApplication())
+    }
   }
 
   // --- Main Navigation & Reset ---
@@ -2459,6 +2713,7 @@ class BudgetViewModel(
       val resetData = repository.resetForOnboarding()
       cachedData = resetData
       syncAppearanceFromData(resetData)
+      rescheduleDmzAlerts(resetData)
       _uiState.value = createInitialOnboardingState(wantsKeepPercent = 20)
     }
   }

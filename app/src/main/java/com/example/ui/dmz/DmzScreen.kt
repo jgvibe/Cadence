@@ -98,7 +98,10 @@ fun DmzScreen(
   onSelectSubTab: (DmzSubTab) -> Unit = {},
   onAddTally: (Long) -> Unit = {},
   onUndoTally: () -> Unit = {},
+  onDeleteTallyEntry: (String) -> Unit = {},
   onOpenRecurringWizard: () -> Unit = {},
+  onConsumeOpenTallyCustomRequest: () -> Unit = {},
+  onConsumeOpenTallyHistoryRequest: () -> Unit = {},
   onSheetOpenChange: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -111,13 +114,32 @@ fun DmzScreen(
   var editingItem by remember { mutableStateOf<DmzItem?>(null) }
   var deletingItem by remember { mutableStateOf<DmzItem?>(null) }
   var showCustomTallyDialog by remember { mutableStateOf(false) }
+  var historySheetYearMonth by remember { mutableStateOf<String?>(null) }
   var isBnplBreakdownExpanded by remember { mutableStateOf(false) }
   var expandedScheduleIds by remember { mutableStateOf(setOf<String>()) }
 
   val anySheetOpen = payingItem != null ||
     editingItem != null ||
     deletingItem != null ||
-    showCustomTallyDialog
+    showCustomTallyDialog ||
+    historySheetYearMonth != null
+  LaunchedEffect(state.openTallyCustomRequestId) {
+    if (state.openTallyCustomRequestId > 0L) {
+      showCustomTallyDialog = true
+      onConsumeOpenTallyCustomRequest()
+    }
+  }
+  LaunchedEffect(state.openTallyHistoryRequestId) {
+    if (state.openTallyHistoryRequestId > 0L) {
+      historySheetYearMonth = state.tallySnapshot.currentYearMonthKey
+      onConsumeOpenTallyHistoryRequest()
+    }
+  }
+  LaunchedEffect(state.dmzSubTab) {
+    if (state.dmzSubTab != DmzSubTab.TALLIES) {
+      historySheetYearMonth = null
+    }
+  }
   LaunchedEffect(anySheetOpen) {
     onSheetOpenChange(anySheetOpen)
   }
@@ -230,6 +252,8 @@ fun DmzScreen(
           onAddAmount = onAddTally,
           onUndoLast = onUndoTally,
           onOpenCustomDialog = { showCustomTallyDialog = true },
+          onOpenActiveHistory = { historySheetYearMonth = state.tallySnapshot.currentYearMonthKey },
+          onOpenPastMonthHistory = { yearMonthKey -> historySheetYearMonth = yearMonthKey },
           modifier = Modifier.weight(1f),
         )
       } else {
@@ -579,6 +603,24 @@ fun DmzScreen(
       onDismiss = { showCustomTallyDialog = false },
     )
   }
+
+  historySheetYearMonth?.let { targetYm ->
+    val snapshot = state.tallySnapshot
+    val isActiveMonth = targetYm == snapshot.currentYearMonthKey
+    val pastSummary = if (isActiveMonth) null else snapshot.pastMonths.firstOrNull { it.yearMonth == targetYm }
+    if (isActiveMonth || pastSummary != null) {
+      TallyHistorySheet(
+        monthLabel = if (isActiveMonth) snapshot.currentMonthLabel else pastSummary!!.monthLabel,
+        totalCents = if (isActiveMonth) snapshot.currentMonthTotalCents else pastSummary!!.totalCents,
+        entries = if (isActiveMonth) snapshot.currentMonthEntries else pastSummary!!.entries,
+        isActiveMonth = isActiveMonth,
+        onDeleteEntry = onDeleteTallyEntry,
+        onDismiss = { historySheetYearMonth = null },
+      )
+    } else {
+      historySheetYearMonth = null
+    }
+  }
 }
 
 @Composable
@@ -655,10 +697,10 @@ private fun DmzItemCard(
   )
 
   val cardBorder = when {
-    isOverdue -> BorderStroke(1.4.dp, tokens.statusRed)
-    item.hasInterest -> BorderStroke(1.2.dp, tokens.statusAmber.copy(alpha = 0.8f))
-    item.isBnpl -> BorderStroke(1.dp, tokens.dmzBnplBorder)
-    else -> BorderStroke(1.dp, tokens.dmzBillBorder)
+    isOverdue -> BorderStroke(2.25.dp, tokens.statusRed)
+    item.hasInterest -> BorderStroke(2.25.dp, tokens.statusAmber.copy(alpha = 0.8f))
+    item.isBnpl -> BorderStroke(2.25.dp, tokens.dmzBnplBorder)
+    else -> BorderStroke(2.25.dp, tokens.dmzBillBorder)
   }
 
   Surface(

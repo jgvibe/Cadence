@@ -374,6 +374,13 @@
     <string name="widget_cd_add_wants">Log Wants expense</string>
     <string name="widget_cd_add_transfer">Log account transfer</string>
     <string name="widget_cd_favorites">Open favorites</string>
+    <string name="widget_compact_safe_label">SAFE TO SPEND</string>
+    <string name="widget_setup_prompt_short">Set up</string>
+    <string name="widget_action_quick_log">+ Log</string>
+    <string name="widget_tally_label">Cadence Tallies</string>
+    <string name="widget_tally_description">Isolated DMZ monthly USD tally with +$1, +$5, +$10 quick buttons, custom entry, and undo.</string>
+    <string name="widget_tally_badge_usd">DMZ · USD</string>
+    <string name="widget_tally_ready_to_log">ready to log</string>
 
     <!-- The DMZ (Staged Recurring Payments & BNPL) -->
     <string name="nav_dmz">The DMZ</string>
@@ -395,6 +402,8 @@
     <string name="cd_open_recurring_wizard">Add recurring bill or BNPL</string>
 
     <!-- Recurring Setup Wizard -->
+    <string name="wizard_header_title">The Wizard</string>
+    <string name="wizard_header_subtitle">Use magic on Bills or BNPLs!</string>
     <string name="wizard_step_format">Step %1$d of 4</string>
     <string name="wizard_step1_title">Bill or BNPL?</string>
     <string name="wizard_type_bill">Bill</string>
@@ -445,8 +454,9 @@
     <string name="dmz_edit_bill_amount_label">Per-Bill Amount</string>
     <string name="dmz_edit_current_due_label">Current Due</string>
     <string name="dmz_edit_total_too_small_error">Total Left must be at least $0.01 per payment</string>
-    <string name="dmz_custom_split_title">Custom Split</string>
-    <string name="dmz_custom_split_regular_label">Regular Payment (optional)</string>
+    <string name="dmz_custom_split_title">Cast a Spell</string>
+    <string name="dmz_custom_split_subtitle">The magic comes from BNPL next amount!</string>
+    <string name="dmz_custom_split_regular_label">Regular Payment</string>
     <string name="dmz_custom_split_even_hint_format">Even split: %1$s</string>
     <string name="dmz_custom_split_reset">Reset to Even Split</string>
     <string name="dmz_custom_split_apply">Apply</string>
@@ -485,4 +495,27 @@
     <string name="tallies_history_title">Monthly History</string>
     <string name="tallies_history_empty_title">No past months yet</string>
     <string name="tallies_history_empty_subtitle">Previous month totals appear here automatically when a new month starts.</string>
+    <string name="tallies_history_sheet_archived_badge">Archived</string>
+    <string name="tallies_history_sheet_empty_title">No entries yet</string>
+    <string name="tallies_history_sheet_empty_subtitle">Use +$1, +$5, +$10, or + Custom to log USD tallies for this month.</string>
+    <string name="tallies_history_entry_count_singular">1 entry</string>
+    <string name="tallies_history_entry_count_plural">%1$d entries</string>
+    <string name="tallies_history_trigger_empty">No entries</string>
+    <string name="cd_tallies_open_history">View tally history</string>
+    <string name="cd_tallies_delete_entry">Delete tally entry</string>
+
+    <!-- DMZ Due-Date Alerts -->
+    <string name="settings_section_dmz_alerts">DMZ Alerts</string>
+    <string name="settings_dmz_alerts_master">Due-date reminders</string>
+    <string name="settings_dmz_alerts_master_sub">Local audible reminders for staged bills &amp; BNPL</string>
+    <string name="settings_dmz_alerts_three_days">3 days before</string>
+    <string name="settings_dmz_alerts_day_of">Day of due date</string>
+    <string name="settings_dmz_alerts_time_label">Alert time</string>
+    <string name="settings_dmz_alerts_time_dialog_title">Alert time</string>
+    <string name="settings_dmz_alerts_permission_denied">Notification permission is required to enable DMZ alerts.</string>
+    <string name="dmz_alert_channel_name">DMZ Due-Date Alerts</string>
+    <string name="dmz_alert_channel_description">Audible due-date reminders and snoozes for bills and BNPL plans in The DMZ.</string>
+    <string name="dmz_alert_action_pay_log">Pay &amp; Log</string>
+    <string name="dmz_alert_action_snooze_3h">Snooze 3h</string>
+    <string name="dmz_alert_action_return_dmz">Return to DMZ</string>
 </resources>

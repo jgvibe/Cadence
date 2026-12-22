@@ -1,5 +1,9 @@
 package com.example.ui.settings
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -20,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -28,10 +33,12 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,8 +47,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDefaults
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -51,11 +63,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.alerts.DmzAlertCalculator
+import com.example.alerts.DmzAlertScheduler
 import com.example.domain.AccountMutationResult
 import com.example.domain.CategoryMutationResult
 import com.example.domain.FavoriteMutationResult
@@ -108,6 +123,11 @@ fun SettingsScreen(
   onResetOnboarding: () -> Unit,
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
+  onUpdateDmzAlertsEnabled: (Boolean) -> Unit = {},
+  onUpdateDmzAlertThreeDaysBefore: (Boolean) -> Unit = {},
+  onUpdateDmzAlertDayOf: (Boolean) -> Unit = {},
+  onUpdateDmzAlertTime: (Int, Int) -> Unit = { _, _ -> },
+  onDmzAlertPermissionDenied: (String) -> Unit = {},
 ) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
@@ -203,6 +223,20 @@ fun SettingsScreen(
         WantsKeepGoalCard(
           state = state,
           onPercentChange = onUpdateWantsKeepPercent,
+        )
+      }
+
+      // 1b. DMZ Alerts Section
+      item {
+        SectionHeader(text = stringResource(R.string.settings_section_dmz_alerts))
+        Spacer(modifier = Modifier.height(8.dp))
+        DmzAlertsSettingsCard(
+          settings = state.data.settings,
+          onToggleMaster = onUpdateDmzAlertsEnabled,
+          onToggleThreeDays = onUpdateDmzAlertThreeDaysBefore,
+          onToggleDayOf = onUpdateDmzAlertDayOf,
+          onSelectTime = onUpdateDmzAlertTime,
+          onPermissionDenied = onDmzAlertPermissionDenied,
         )
       }
 
@@ -781,6 +815,249 @@ private fun WantsKeepGoalCard(
         )
       }
     }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DmzAlertsSettingsCard(
+  settings: com.example.model.AppSettings,
+  onToggleMaster: (Boolean) -> Unit,
+  onToggleThreeDays: (Boolean) -> Unit,
+  onToggleDayOf: (Boolean) -> Unit,
+  onSelectTime: (Int, Int) -> Unit,
+  onPermissionDenied: (String) -> Unit,
+) {
+  val cs = MaterialTheme.colorScheme
+  val tokens = CadenceTheme.tokens
+  val context = LocalContext.current
+  val permissionDeniedText = stringResource(R.string.settings_dmz_alerts_permission_denied)
+  var showTimePicker by remember { mutableStateOf(false) }
+
+  val notificationPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    if (granted) {
+      onToggleMaster(true)
+    } else {
+      onToggleMaster(false)
+      onPermissionDenied(permissionDeniedText)
+    }
+  }
+
+  val switchColors = SwitchDefaults.colors(
+    checkedThumbColor = cs.onPrimary,
+    checkedTrackColor = cs.primary,
+    uncheckedThumbColor = tokens.textSecondary,
+    uncheckedTrackColor = cs.surfaceContainerHigh,
+    uncheckedBorderColor = cs.outline,
+  )
+
+  Surface(
+    shape = tokens.cardShape,
+    color = tokens.cardColor,
+    border = tokens.cardBorder(),
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("settings_dmz_alerts_card"),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Outlined.NotificationsActive,
+            contentDescription = null,
+            tint = if (settings.dmzAlertsEnabled) cs.primary else tokens.textSecondary,
+            modifier = Modifier.size(20.dp),
+          )
+          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+              text = stringResource(R.string.settings_dmz_alerts_master),
+              style = MaterialTheme.typography.titleSmall,
+              color = cs.onSurface,
+            )
+            Text(
+              text = stringResource(R.string.settings_dmz_alerts_master_sub),
+              style = MaterialTheme.typography.bodySmall,
+              color = tokens.textTertiary,
+            )
+          }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+          checked = settings.dmzAlertsEnabled,
+          onCheckedChange = { enable ->
+            if (!enable) {
+              onToggleMaster(false)
+            } else if (
+              Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+              !DmzAlertScheduler.hasNotificationPermission(context)
+            ) {
+              notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+              onToggleMaster(true)
+            }
+          },
+          colors = switchColors,
+          modifier = Modifier.testTag("dmz_alerts_master_switch"),
+        )
+      }
+
+      AnimatedVisibility(visible = settings.dmzAlertsEnabled) {
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = stringResource(R.string.settings_dmz_alerts_three_days),
+              style = MaterialTheme.typography.bodyMedium,
+              color = cs.onSurface,
+            )
+            Switch(
+              checked = settings.dmzAlertThreeDaysBefore,
+              onCheckedChange = onToggleThreeDays,
+              colors = switchColors,
+              modifier = Modifier.testTag("dmz_alerts_three_days_switch"),
+            )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = stringResource(R.string.settings_dmz_alerts_day_of),
+              style = MaterialTheme.typography.bodyMedium,
+              color = cs.onSurface,
+            )
+            Switch(
+              checked = settings.dmzAlertDayOf,
+              onCheckedChange = onToggleDayOf,
+              colors = switchColors,
+              modifier = Modifier.testTag("dmz_alerts_day_of_switch"),
+            )
+          }
+
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable { showTimePicker = true }
+              .padding(vertical = 8.dp)
+              .testTag("dmz_alerts_time_row"),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.AccessTime,
+                contentDescription = null,
+                tint = tokens.textSecondary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = stringResource(R.string.settings_dmz_alerts_time_label),
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurface,
+              )
+            }
+            Surface(
+              shape = tokens.chipShape,
+              color = cs.primaryContainer,
+              border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.45f)),
+            ) {
+              Text(
+                text = DmzAlertCalculator.formatAlertTime(settings.dmzAlertHour, settings.dmzAlertMinute),
+                style = tokens.moneyBodyStyle.copy(
+                  color = cs.primary,
+                  fontWeight = FontWeight.SemiBold,
+                ),
+                modifier = Modifier
+                  .padding(horizontal = 12.dp, vertical = 6.dp)
+                  .testTag("dmz_alerts_time_value"),
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (showTimePicker) {
+    val pickerState = rememberTimePickerState(
+      initialHour = settings.dmzAlertHour.coerceIn(0, 23),
+      initialMinute = settings.dmzAlertMinute.coerceIn(0, 59),
+      is24Hour = false,
+    )
+    AlertDialog(
+      onDismissRequest = { showTimePicker = false },
+      containerColor = cs.surface,
+      title = {
+        Text(
+          text = stringResource(R.string.settings_dmz_alerts_time_dialog_title),
+          color = cs.onSurface,
+        )
+      },
+      text = {
+        Box(
+          modifier = Modifier.fillMaxWidth(),
+          contentAlignment = Alignment.Center,
+        ) {
+          TimePicker(
+            state = pickerState,
+            colors = TimePickerDefaults.colors(
+              clockDialColor = cs.surfaceContainerHigh,
+              selectorColor = cs.primary,
+              periodSelectorSelectedContainerColor = cs.primaryContainer,
+              periodSelectorSelectedContentColor = cs.primary,
+              timeSelectorSelectedContainerColor = cs.primaryContainer,
+              timeSelectorSelectedContentColor = cs.primary,
+              timeSelectorUnselectedContainerColor = cs.surfaceContainerHigh,
+              timeSelectorUnselectedContentColor = cs.onSurface,
+            ),
+          )
+        }
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            onSelectTime(pickerState.hour, pickerState.minute)
+            showTimePicker = false
+          },
+          modifier = Modifier.testTag("dmz_alerts_time_confirm"),
+        ) {
+          Text(stringResource(R.string.dialog_ok), color = cs.primary)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showTimePicker = false }) {
+          Text(stringResource(R.string.dialog_cancel), color = tokens.textSecondary)
+        }
+      },
+    )
   }
 }
 

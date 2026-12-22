@@ -61,6 +61,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -228,14 +229,34 @@ fun RecurringWizardOverlay(
             tint = cs.onSurface,
           )
         }
-        Text(
-          text = stringResource(R.string.wizard_step_format, step),
-          style = MaterialTheme.typography.labelLarge.copy(
+        Column(
+          modifier = Modifier
+            .weight(1f)
+            .padding(horizontal = 4.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+          Text(
+            text = stringResource(R.string.wizard_header_title),
+            style = MaterialTheme.typography.titleMedium.copy(
+              fontWeight = FontWeight.Bold,
+            ),
+            color = cs.onBackground,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("wizard_header_title"),
+          )
+          Text(
+            text = stringResource(R.string.wizard_header_subtitle),
+            style = MaterialTheme.typography.labelSmall,
             color = tokens.textSecondary,
-            fontWeight = FontWeight.SemiBold,
-          ),
-          modifier = Modifier.testTag("wizard_step_label"),
-        )
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("wizard_header_subtitle"),
+          )
+        }
         if (step > 1) {
           IconButton(
             onClick = onCancel,
@@ -252,19 +273,36 @@ fun RecurringWizardOverlay(
         }
       }
 
-      LinearProgressIndicator(
-        progress = { step / 4f },
-        color = cs.primary,
-        trackColor = cs.surfaceContainerHigh,
-        strokeCap = StrokeCap.Round,
-        drawStopIndicator = {},
+      Spacer(modifier = Modifier.height(6.dp))
+
+      Row(
         modifier = Modifier
           .fillMaxWidth()
-          .height(4.dp)
           .padding(horizontal = 4.dp),
-      )
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        LinearProgressIndicator(
+          progress = { step / 4f },
+          color = cs.primary,
+          trackColor = cs.surfaceContainerHigh,
+          strokeCap = StrokeCap.Round,
+          drawStopIndicator = {},
+          modifier = Modifier
+            .weight(1f)
+            .height(4.dp),
+        )
+        Text(
+          text = stringResource(R.string.wizard_step_format, step),
+          style = MaterialTheme.typography.labelSmall.copy(
+            color = tokens.textSecondary,
+            fontWeight = FontWeight.SemiBold,
+          ),
+          modifier = Modifier.testTag("wizard_step_label"),
+        )
+      }
 
-      Spacer(modifier = Modifier.height(16.dp))
+      Spacer(modifier = Modifier.height(14.dp))
 
       // Scrollable step body
       Column(
@@ -784,12 +822,6 @@ fun RecurringWizardOverlay(
                           color = cs.primary,
                           fontWeight = FontWeight.SemiBold,
                         ),
-                      )
-                    } else {
-                      Text(
-                        text = DmzEngine.formatCadenceLabel(resolvedIntervalCount, resolvedIntervalUnit),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.textSecondary,
                       )
                     }
                   }

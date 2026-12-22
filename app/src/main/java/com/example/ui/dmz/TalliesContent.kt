@@ -2,6 +2,7 @@ package com.example.ui.dmz
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,28 +12,38 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +56,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -53,7 +65,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.domain.TallyEngine
 import com.example.domain.TallySnapshot
+import com.example.model.TallyEntry
 import com.example.ui.theme.CadenceTheme
 import com.example.util.CurrencyFormatter
 
@@ -63,6 +77,8 @@ fun TalliesContent(
   onAddAmount: (Long) -> Unit,
   onUndoLast: () -> Unit,
   onOpenCustomDialog: () -> Unit,
+  onOpenActiveHistory: () -> Unit = {},
+  onOpenPastMonthHistory: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val cs = MaterialTheme.colorScheme
@@ -205,7 +221,7 @@ fun TalliesContent(
       }
     }
 
-    // Compact entry count + Undo button row
+    // Compact tappable entry-count pill (opens active-month Tally History sheet) + Undo button row
     item(key = "tallies_undo_row") {
       Row(
         modifier = Modifier
@@ -215,16 +231,44 @@ fun TalliesContent(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         val countLabel = when (snapshot.currentMonthEntryCount) {
-          0 -> stringResource(R.string.tallies_entries_empty)
-          1 -> stringResource(R.string.tallies_entries_singular)
-          else -> stringResource(R.string.tallies_entries_plural, snapshot.currentMonthEntryCount)
+          0 -> stringResource(R.string.tallies_history_trigger_empty)
+          1 -> stringResource(R.string.tallies_history_entry_count_singular)
+          else -> stringResource(R.string.tallies_history_entry_count_plural, snapshot.currentMonthEntryCount)
         }
-        Text(
-          text = countLabel,
-          style = MaterialTheme.typography.labelMedium,
-          color = tokens.textTertiary,
-          modifier = Modifier.testTag("tallies_entry_count"),
-        )
+        Surface(
+          shape = tokens.chipShape,
+          color = cs.surfaceContainer,
+          border = BorderStroke(0.8.dp, cs.outline.copy(alpha = 0.65f)),
+          modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(tokens.chipShape)
+            .clickable(role = Role.Button) {
+              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              onOpenActiveHistory()
+            }
+            .testTag("tallies_active_history_trigger"),
+        ) {
+          Row(
+            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Text(
+              text = countLabel,
+              style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.Medium,
+              ),
+              color = if (snapshot.currentMonthEntryCount > 0) tokens.textSecondary else tokens.textTertiary,
+              modifier = Modifier.testTag("tallies_entry_count"),
+            )
+            Icon(
+              imageVector = Icons.Outlined.ChevronRight,
+              contentDescription = stringResource(R.string.cd_tallies_open_history),
+              tint = tokens.textTertiary,
+              modifier = Modifier.size(16.dp),
+            )
+          }
+        }
 
         OutlinedButton(
           onClick = {
@@ -332,9 +376,15 @@ fun TalliesContent(
         ) {
           Column(modifier = Modifier.fillMaxWidth()) {
             snapshot.pastMonths.forEachIndexed { index, summary ->
+              val hasArchivedEntries = summary.entries.isNotEmpty()
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
+                  .minimumInteractiveComponentSize()
+                  .clickable(enabled = hasArchivedEntries) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenPastMonthHistory(summary.yearMonth)
+                  }
                   .padding(horizontal = 16.dp, vertical = 14.dp)
                   .testTag("tallies_history_row_${summary.yearMonth}"),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -380,6 +430,216 @@ fun TalliesContent(
                   modifier = Modifier.padding(horizontal = 16.dp),
                 )
               }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TallyHistorySheet(
+  monthLabel: String,
+  totalCents: Long,
+  entries: List<TallyEntry>,
+  isActiveMonth: Boolean,
+  onDeleteEntry: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val cs = MaterialTheme.colorScheme
+  val tokens = CadenceTheme.tokens
+  val haptics = LocalHapticFeedback.current
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    containerColor = cs.surface,
+    contentColor = cs.onSurface,
+    modifier = Modifier.testTag("tallies_history_sheet"),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .navigationBarsPadding()
+        .padding(horizontal = 20.dp)
+        .padding(bottom = 20.dp),
+    ) {
+      // Sheet header: Month title + USD badge (+ Archived pill when read-only)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = monthLabel,
+              style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+              color = cs.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.testTag("tallies_history_sheet_title"),
+            )
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = cs.surfaceContainerHigh,
+              border = BorderStroke(0.8.dp, cs.outline),
+            ) {
+              Text(
+                text = stringResource(R.string.tallies_currency_usd),
+                style = MaterialTheme.typography.labelSmall.copy(
+                  fontSize = 10.sp,
+                  fontWeight = FontWeight.Bold,
+                  letterSpacing = 0.6.sp,
+                  color = tokens.textTertiary,
+                ),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              )
+            }
+            if (!isActiveMonth) {
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = cs.surfaceContainer,
+                border = BorderStroke(0.8.dp, cs.outline.copy(alpha = 0.6f)),
+                modifier = Modifier.testTag("tallies_history_sheet_archived_badge"),
+              ) {
+                Text(
+                  text = stringResource(R.string.tallies_history_sheet_archived_badge),
+                  style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tokens.textSecondary,
+                  ),
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+              }
+            }
+          }
+
+          val countText = when (entries.size) {
+            1 -> stringResource(R.string.tallies_history_entry_count_singular)
+            else -> stringResource(R.string.tallies_history_entry_count_plural, entries.size)
+          }
+          Text(
+            text = "${CurrencyFormatter.formatCad(totalCents)} · $countText",
+            style = tokens.moneyBodyStyle.copy(
+              fontSize = 13.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = tokens.textSecondary,
+              fontFeatureSettings = "tnum",
+            ),
+            modifier = Modifier.testTag("tallies_history_sheet_summary"),
+          )
+        }
+      }
+
+      Spacer(modifier = Modifier.height(14.dp))
+      HorizontalDivider(color = tokens.dividerColor)
+
+      if (entries.isEmpty()) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 32.dp)
+            .testTag("tallies_history_sheet_empty"),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(44.dp)
+              .clip(tokens.smallShape)
+              .background(cs.surfaceContainerHigh),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.History,
+              contentDescription = null,
+              tint = tokens.textSecondary,
+              modifier = Modifier.size(22.dp),
+            )
+          }
+          Text(
+            text = stringResource(R.string.tallies_history_sheet_empty_title),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = cs.onSurface,
+          )
+          Text(
+            text = stringResource(R.string.tallies_history_sheet_empty_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.textSecondary,
+            textAlign = TextAlign.Center,
+          )
+        }
+      } else {
+        LazyColumn(
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 400.dp)
+            .testTag("tallies_history_sheet_list"),
+          contentPadding = PaddingValues(vertical = 6.dp),
+        ) {
+          itemsIndexed(entries, key = { _, entry -> entry.id }) { index, entry ->
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = if (isActiveMonth) 4.dp else 12.dp)
+                .testTag("tally_history_entry_${entry.id}"),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = TallyEngine.formatEntryTimestamp(entry.timestampEpochMillis),
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+              )
+              Spacer(modifier = Modifier.width(10.dp))
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Text(
+                  text = CurrencyFormatter.formatCad(entry.amountCents),
+                  style = tokens.moneyBodyStyle.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onSurface,
+                    fontFeatureSettings = "tnum",
+                  ),
+                  maxLines = 1,
+                )
+                if (isActiveMonth) {
+                  IconButton(
+                    onClick = {
+                      haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                      onDeleteEntry(entry.id)
+                    },
+                    modifier = Modifier.testTag("tally_history_delete_${entry.id}"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Outlined.DeleteOutline,
+                      contentDescription = stringResource(R.string.cd_tallies_delete_entry),
+                      tint = tokens.statusRed,
+                      modifier = Modifier.size(19.dp),
+                    )
+                  }
+                }
+              }
+            }
+            if (index < entries.lastIndex) {
+              HorizontalDivider(color = tokens.dividerColor.copy(alpha = 0.65f))
             }
           }
         }

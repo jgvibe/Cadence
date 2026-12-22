@@ -82,6 +82,10 @@ class LocalJsonRepository(
   }
 
   suspend fun save(data: BudgetData) = withContext(Dispatchers.IO) {
+    saveSync(data)
+  }
+
+  fun saveSync(data: BudgetData) {
     synchronized(ioLock) {
       saveInternal(data)
     }
@@ -137,6 +141,11 @@ class LocalJsonRepository(
         put("cardStyle", data.settings.cardStyle.name)
         put("cornerStyle", data.settings.cornerStyle.name)
         put("amountFontStyle", data.settings.amountFontStyle.name)
+        put("dmzAlertsEnabled", data.settings.dmzAlertsEnabled)
+        put("dmzAlertThreeDaysBefore", data.settings.dmzAlertThreeDaysBefore)
+        put("dmzAlertDayOf", data.settings.dmzAlertDayOf)
+        put("dmzAlertHour", data.settings.dmzAlertHour.coerceIn(0, 23))
+        put("dmzAlertMinute", data.settings.dmzAlertMinute.coerceIn(0, 59))
       },
     )
     put(
@@ -246,19 +255,42 @@ class LocalJsonRepository(
         }
       },
     )
+    // Group Tally entries strictly by YearMonth so calendar rollover preserves each month's
+    // timestamped entry list alongside its derived summary total and entry count.
     put(
-      "tallyEntries",
+      "tallyMonths",
       JSONArray().apply {
+        val grouped = linkedMapOf<String, MutableList<TallyEntry>>()
         data.tallyEntries.forEach { entry ->
-          put(
-            JSONObject().apply {
-              put("id", entry.id)
-              put("yearMonth", entry.yearMonth)
-              put("amountCents", entry.amountCents)
-              put("timestampEpochMillis", entry.timestampEpochMillis)
-            },
-          )
+          if (entry.amountCents > 0L && TallyEngine.parseYearMonthKey(entry.yearMonth) != null) {
+            grouped.getOrPut(entry.yearMonth) { mutableListOf() }.add(entry)
+          }
         }
+        grouped.entries
+          .sortedBy { it.key }
+          .forEach { (yearMonth, monthEntries) ->
+            put(
+              JSONObject().apply {
+                put("yearMonth", yearMonth)
+                put("totalCents", monthEntries.sumOf { it.amountCents })
+                put("entryCount", monthEntries.size)
+                put(
+                  "entries",
+                  JSONArray().apply {
+                    monthEntries.forEach { entry ->
+                      put(
+                        JSONObject().apply {
+                          put("id", entry.id)
+                          put("amountCents", entry.amountCents)
+                          put("timestampEpochMillis", entry.timestampEpochMillis)
+                        },
+                      )
+                    }
+                  },
+                )
+              },
+            )
+          }
       },
     )
   }
@@ -276,6 +308,11 @@ class LocalJsonRepository(
       cardStyle = readOptionalEnum(settingsJson, "cardStyle", CardStyle.MINIMAL),
       cornerStyle = readOptionalEnum(settingsJson, "cornerStyle", CornerStyle.BALANCED),
       amountFontStyle = readOptionalEnum(settingsJson, "amountFontStyle", AmountFontStyle.TABULAR_MONO),
+      dmzAlertsEnabled = settingsJson?.optBoolean("dmzAlertsEnabled", false) ?: false,
+      dmzAlertThreeDaysBefore = settingsJson?.optBoolean("dmzAlertThreeDaysBefore", true) ?: true,
+      dmzAlertDayOf = settingsJson?.optBoolean("dmzAlertDayOf", true) ?: true,
+      dmzAlertHour = (settingsJson?.optInt("dmzAlertHour", 9) ?: 9).coerceIn(0, 23),
+      dmzAlertMinute = (settingsJson?.optInt("dmzAlertMinute", 0) ?: 0).coerceIn(0, 59),
     )
 
     val accounts = mutableListOf<Account>()
@@ -365,7 +402,7 @@ class LocalJsonRepository(
     }
 
     val dmzItems = decodeDmzItemsLenient(root.optJSONArray("dmzItems"))
-    val tallyEntries = decodeTallyEntriesLenient(root.optJSONArray("tallyEntries"))
+    val tallyEntries = decodeTallyRecordsLenient(root)
 
     return BudgetData(
       accounts = accounts,
@@ -378,14 +415,55 @@ class LocalJsonRepository(
     )
   }
 
-  private fun decodeTallyEntriesLenient(array: JSONArray?): List<TallyEntry> {
+  /**
+   * Decodes grouped per-YearMonth `"tallyMonths"` records when present, or migrates legacy flat
+   * `"tallyEntries"` JSON seamlessly. If the tally payload is malformed or incompatible, resets
+   * tally state cleanly to empty without crashing or affecting live budget data.
+   */
+  private fun decodeTallyRecordsLenient(root: JSONObject): List<TallyEntry> {
+    return runCatching {
+      if (root.has("tallyMonths") && !root.isNull("tallyMonths")) {
+        val monthsArray = root.optJSONArray("tallyMonths") ?: return@runCatching emptyList()
+        val entries = mutableListOf<TallyEntry>()
+        val seenIds = mutableSetOf<String>()
+        for (i in 0 until monthsArray.length()) {
+          val monthObj = monthsArray.optJSONObject(i) ?: continue
+          val yearMonth = monthObj.optString("yearMonth", "").trim()
+          if (TallyEngine.parseYearMonthKey(yearMonth) == null) continue
+          val monthEntriesArray = monthObj.optJSONArray("entries") ?: continue
+          for (j in 0 until monthEntriesArray.length()) {
+            val obj = monthEntriesArray.optJSONObject(j) ?: continue
+            val id = obj.optString("id", "").trim()
+            if (id.isEmpty() || !seenIds.add(id)) continue
+            val amountCents = obj.optLong("amountCents", 0L)
+            if (amountCents <= 0L) continue
+            val timestampEpochMillis = obj.optLong("timestampEpochMillis", 0L)
+            entries.add(
+              TallyEntry(
+                id = id,
+                yearMonth = yearMonth,
+                amountCents = amountCents,
+                timestampEpochMillis = timestampEpochMillis,
+              ),
+            )
+          }
+        }
+        entries
+      } else {
+        decodeLegacyTallyEntriesLenient(root.optJSONArray("tallyEntries"))
+      }
+    }.getOrDefault(emptyList())
+  }
+
+  private fun decodeLegacyTallyEntriesLenient(array: JSONArray?): List<TallyEntry> {
     if (array == null) return emptyList()
     val entries = mutableListOf<TallyEntry>()
+    val seenIds = mutableSetOf<String>()
     for (i in 0 until array.length()) {
       val obj = array.optJSONObject(i) ?: continue
       val id = obj.optString("id", "").trim()
       val yearMonth = obj.optString("yearMonth", "").trim()
-      if (id.isEmpty() || TallyEngine.parseYearMonthKey(yearMonth) == null) continue
+      if (id.isEmpty() || !seenIds.add(id) || TallyEngine.parseYearMonthKey(yearMonth) == null) continue
       val amountCents = obj.optLong("amountCents", 0L)
       if (amountCents <= 0L) continue
       val timestampEpochMillis = obj.optLong("timestampEpochMillis", 0L)
@@ -520,6 +598,11 @@ class LocalJsonRepository(
     val cardStyle = readOptionalEnum(settingsJson, "cardStyle", CardStyle.MINIMAL)
     val cornerStyle = readOptionalEnum(settingsJson, "cornerStyle", CornerStyle.BALANCED)
     val amountFontStyle = readOptionalEnum(settingsJson, "amountFontStyle", AmountFontStyle.TABULAR_MONO)
+    val dmzAlertsEnabled = settingsJson.optBoolean("dmzAlertsEnabled", false)
+    val dmzAlertThreeDaysBefore = settingsJson.optBoolean("dmzAlertThreeDaysBefore", true)
+    val dmzAlertDayOf = settingsJson.optBoolean("dmzAlertDayOf", true)
+    val dmzAlertHour = settingsJson.optInt("dmzAlertHour", 9).coerceIn(0, 23)
+    val dmzAlertMinute = settingsJson.optInt("dmzAlertMinute", 0).coerceIn(0, 59)
 
     val accountsArray = root.optJSONArray("accounts")
       ?: return BackupValidationResult.Invalid("Missing accounts list.")
@@ -840,9 +923,47 @@ class LocalJsonRepository(
       }
     }
 
-    // Optional tallyEntries section (legacy backups omitting "tallyEntries" load cleanly as empty list)
+    // Optional grouped tallyMonths section (or legacy flat tallyEntries section)
     val tallyEntries = mutableListOf<TallyEntry>()
-    if (root.has("tallyEntries") && !root.isNull("tallyEntries")) {
+    if (root.has("tallyMonths") && !root.isNull("tallyMonths")) {
+      val monthsArray = root.optJSONArray("tallyMonths")
+        ?: return BackupValidationResult.Invalid("Invalid tally months list.")
+      val seenMonths = mutableSetOf<String>()
+      val tallyIds = mutableSetOf<String>()
+      for (i in 0 until monthsArray.length()) {
+        val monthObj = monthsArray.optJSONObject(i)
+          ?: return BackupValidationResult.Invalid("Invalid tally month entry at index $i.")
+        val yearMonth = monthObj.optString("yearMonth", "").trim()
+        if (TallyEngine.parseYearMonthKey(yearMonth) == null || !seenMonths.add(yearMonth)) {
+          return BackupValidationResult.Invalid("Invalid or duplicate yearMonth in tallyMonths at index $i.")
+        }
+        val monthEntriesArray = monthObj.optJSONArray("entries")
+          ?: return BackupValidationResult.Invalid("Missing entries list for tally month '$yearMonth'.")
+        for (j in 0 until monthEntriesArray.length()) {
+          val obj = monthEntriesArray.optJSONObject(j)
+            ?: return BackupValidationResult.Invalid("Invalid tally entry in '$yearMonth' at index $j.")
+          val id = obj.optString("id", "").trim()
+          if (id.isEmpty() || !tallyIds.add(id)) {
+            return BackupValidationResult.Invalid("Invalid or duplicate tally entry id in '$yearMonth' at index $j.")
+          }
+          val amountCents = readStrictLong(obj, "amountCents")
+            ?: return BackupValidationResult.Invalid("Invalid amount for tally entry '$id'.")
+          if (amountCents <= 0L) {
+            return BackupValidationResult.Invalid("Tally entry '$id' must have a positive amount.")
+          }
+          val timestampEpochMillis = readStrictLong(obj, "timestampEpochMillis")
+            ?: return BackupValidationResult.Invalid("Invalid timestamp for tally entry '$id'.")
+          tallyEntries.add(
+            TallyEntry(
+              id = id,
+              yearMonth = yearMonth,
+              amountCents = amountCents,
+              timestampEpochMillis = timestampEpochMillis,
+            ),
+          )
+        }
+      }
+    } else if (root.has("tallyEntries") && !root.isNull("tallyEntries")) {
       val tallyArray = root.optJSONArray("tallyEntries")
         ?: return BackupValidationResult.Invalid("Invalid tally entries list.")
       val tallyIds = mutableSetOf<String>()
@@ -889,6 +1010,11 @@ class LocalJsonRepository(
           cardStyle = cardStyle,
           cornerStyle = cornerStyle,
           amountFontStyle = amountFontStyle,
+          dmzAlertsEnabled = dmzAlertsEnabled,
+          dmzAlertThreeDaysBefore = dmzAlertThreeDaysBefore,
+          dmzAlertDayOf = dmzAlertDayOf,
+          dmzAlertHour = dmzAlertHour,
+          dmzAlertMinute = dmzAlertMinute,
         ),
         favorites = favorites.sortedBy { it.sortOrder },
         dmzItems = dmzItems,
@@ -942,6 +1068,14 @@ class LocalJsonRepository(
   companion object {
     const val DEFAULT_FILE_NAME = "cadence_budget.json"
     private const val SCHEMA_VERSION = 1
+
+    fun fileLastModifiedMillis(
+      context: Context,
+      fileName: String = DEFAULT_FILE_NAME,
+    ): Long {
+      val file = File(context.applicationContext.filesDir, fileName)
+      return if (file.exists()) file.lastModified() else 0L
+    }
   }
 }
 

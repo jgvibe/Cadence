@@ -67,5 +67,6 @@ data class MonthlyTallySummary(
   val monthLabel: String, // e.g. "November 2026"
   val totalCents: Long,
   val entryCount: Int,
+  val entries: List<TallyEntry> = emptyList(),
 )
 

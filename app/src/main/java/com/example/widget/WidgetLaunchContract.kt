@@ -12,12 +12,18 @@ sealed interface WidgetLaunchAction {
   data object QuickAddTransfer : WidgetLaunchAction
   data object OpenFavorites : WidgetLaunchAction
   data class EditTransaction(val transactionId: String) : WidgetLaunchAction
+  data class QuickLogFavorite(val favoriteId: String) : WidgetLaunchAction
+  data object OpenDmzBills : WidgetLaunchAction
+  data object OpenDmzTallies : WidgetLaunchAction
+  data object OpenDmzTallyCustom : WidgetLaunchAction
+  data object OpenDmzTallyHistory : WidgetLaunchAction
 }
 
 object WidgetLaunchContract {
 
   const val EXTRA_WIDGET_ACTION = "com.example.widget.EXTRA_WIDGET_ACTION"
   const val EXTRA_WIDGET_TX_ID = "com.example.widget.EXTRA_WIDGET_TX_ID"
+  const val EXTRA_WIDGET_FAVORITE_ID = "com.example.widget.EXTRA_WIDGET_FAVORITE_ID"
 
   private const val VALUE_OPEN_HOME = "open_home"
   private const val VALUE_QUICK_NEEDS = "quick_needs"
@@ -25,6 +31,11 @@ object WidgetLaunchContract {
   private const val VALUE_QUICK_TRANSFER = "quick_transfer"
   private const val VALUE_OPEN_FAVORITES = "open_favorites"
   private const val VALUE_EDIT_TX = "edit_tx"
+  private const val VALUE_QUICK_LOG_FAVORITE = "quick_log_favorite"
+  private const val VALUE_OPEN_DMZ_BILLS = "open_dmz_bills"
+  private const val VALUE_OPEN_DMZ_TALLIES = "open_dmz_tallies"
+  private const val VALUE_OPEN_DMZ_TALLY_CUSTOM = "open_dmz_tally_custom"
+  private const val VALUE_OPEN_DMZ_TALLY_HISTORY = "open_dmz_tally_history"
 
   private const val ACTION_OPEN_HOME = "com.example.widget.ACTION_OPEN_HOME"
   private const val ACTION_QUICK_NEEDS = "com.example.widget.ACTION_QUICK_NEEDS"
@@ -32,13 +43,23 @@ object WidgetLaunchContract {
   private const val ACTION_QUICK_TRANSFER = "com.example.widget.ACTION_QUICK_TRANSFER"
   private const val ACTION_OPEN_FAVORITES = "com.example.widget.ACTION_OPEN_FAVORITES"
   private const val ACTION_EDIT_TX_PREFIX = "com.example.widget.ACTION_EDIT_TX_"
+  private const val ACTION_QUICK_LOG_FAVORITE_PREFIX = "com.example.widget.ACTION_QUICK_LOG_FAV_"
+  private const val ACTION_OPEN_DMZ_BILLS = "com.example.widget.ACTION_OPEN_DMZ_BILLS"
+  private const val ACTION_OPEN_DMZ_TALLIES = "com.example.widget.ACTION_OPEN_DMZ_TALLIES"
+  private const val ACTION_OPEN_DMZ_TALLY_CUSTOM = "com.example.widget.ACTION_OPEN_DMZ_TALLY_CUSTOM"
+  private const val ACTION_OPEN_DMZ_TALLY_HISTORY = "com.example.widget.ACTION_OPEN_DMZ_TALLY_HISTORY"
 
   const val REQ_OPEN_HOME = 4100
   const val REQ_QUICK_NEEDS = 4101
   const val REQ_QUICK_WANTS = 4102
   const val REQ_QUICK_TRANSFER = 4103
   const val REQ_OPEN_FAVORITES = 4104
+  const val REQ_OPEN_DMZ_BILLS = 4105
+  const val REQ_OPEN_DMZ_TALLY_CUSTOM = 4106
+  const val REQ_OPEN_DMZ_TALLIES = 4107
+  const val REQ_OPEN_DMZ_TALLY_HISTORY = 4108
   const val REQ_RECENT_ROW_BASE = 4110
+  const val REQ_FAVORITE_PILL_BASE = 4120
 
   fun createLaunchIntent(
     context: Context,
@@ -74,6 +95,27 @@ object WidgetLaunchContract {
         putExtra(EXTRA_WIDGET_ACTION, VALUE_EDIT_TX)
         putExtra(EXTRA_WIDGET_TX_ID, action.transactionId)
       }
+      is WidgetLaunchAction.QuickLogFavorite -> {
+        this.action = "$ACTION_QUICK_LOG_FAVORITE_PREFIX${action.favoriteId}"
+        putExtra(EXTRA_WIDGET_ACTION, VALUE_QUICK_LOG_FAVORITE)
+        putExtra(EXTRA_WIDGET_FAVORITE_ID, action.favoriteId)
+      }
+      WidgetLaunchAction.OpenDmzBills -> {
+        this.action = ACTION_OPEN_DMZ_BILLS
+        putExtra(EXTRA_WIDGET_ACTION, VALUE_OPEN_DMZ_BILLS)
+      }
+      WidgetLaunchAction.OpenDmzTallies -> {
+        this.action = ACTION_OPEN_DMZ_TALLIES
+        putExtra(EXTRA_WIDGET_ACTION, VALUE_OPEN_DMZ_TALLIES)
+      }
+      WidgetLaunchAction.OpenDmzTallyCustom -> {
+        this.action = ACTION_OPEN_DMZ_TALLY_CUSTOM
+        putExtra(EXTRA_WIDGET_ACTION, VALUE_OPEN_DMZ_TALLY_CUSTOM)
+      }
+      WidgetLaunchAction.OpenDmzTallyHistory -> {
+        this.action = ACTION_OPEN_DMZ_TALLY_HISTORY
+        putExtra(EXTRA_WIDGET_ACTION, VALUE_OPEN_DMZ_TALLY_HISTORY)
+      }
     }
   }
 
@@ -105,6 +147,14 @@ object WidgetLaunchContract {
         val txId = intent.getStringExtra(EXTRA_WIDGET_TX_ID)?.takeIf { it.isNotBlank() }
         if (txId != null) WidgetLaunchAction.EditTransaction(txId) else null
       }
+      VALUE_QUICK_LOG_FAVORITE -> {
+        val favId = intent.getStringExtra(EXTRA_WIDGET_FAVORITE_ID)?.takeIf { it.isNotBlank() }
+        if (favId != null) WidgetLaunchAction.QuickLogFavorite(favId) else null
+      }
+      VALUE_OPEN_DMZ_BILLS -> WidgetLaunchAction.OpenDmzBills
+      VALUE_OPEN_DMZ_TALLIES -> WidgetLaunchAction.OpenDmzTallies
+      VALUE_OPEN_DMZ_TALLY_CUSTOM -> WidgetLaunchAction.OpenDmzTallyCustom
+      VALUE_OPEN_DMZ_TALLY_HISTORY -> WidgetLaunchAction.OpenDmzTallyHistory
       else -> null
     }
   }
@@ -113,5 +163,6 @@ object WidgetLaunchContract {
     if (intent == null) return
     intent.removeExtra(EXTRA_WIDGET_ACTION)
     intent.removeExtra(EXTRA_WIDGET_TX_ID)
+    intent.removeExtra(EXTRA_WIDGET_FAVORITE_ID)
   }
 }

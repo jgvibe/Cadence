@@ -104,6 +104,11 @@ data class AppSettings(
   val cardStyle: CardStyle = CardStyle.MINIMAL,
   val cornerStyle: CornerStyle = CornerStyle.BALANCED,
   val amountFontStyle: AmountFontStyle = AmountFontStyle.TABULAR_MONO,
+  val dmzAlertsEnabled: Boolean = false,
+  val dmzAlertThreeDaysBefore: Boolean = true,
+  val dmzAlertDayOf: Boolean = true,
+  val dmzAlertHour: Int = 9,
+  val dmzAlertMinute: Int = 0,
 )
 
 data class BudgetData(

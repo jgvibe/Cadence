@@ -958,11 +958,18 @@ private fun DmzCustomSplitDialog(
     onDismissRequest = onDismiss,
     containerColor = cs.surface,
     title = {
-      Text(
-        text = stringResource(R.string.dmz_custom_split_title),
-        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-        color = cs.onSurface,
-      )
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = stringResource(R.string.dmz_custom_split_title),
+          style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+          color = cs.onSurface,
+        )
+        Text(
+          text = stringResource(R.string.dmz_custom_split_subtitle),
+          style = MaterialTheme.typography.bodySmall,
+          color = tokens.textSecondary,
+        )
+      }
     },
     text = {
       Column(

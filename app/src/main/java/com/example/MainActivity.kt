@@ -69,10 +69,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.alerts.DmzAlertContract
 import com.example.model.ThemeMode
 import com.example.ui.BudgetUiState
 import com.example.ui.BudgetViewModel
@@ -158,6 +160,15 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun handleWidgetIntent(intent: Intent?) {
+    val dismissId = DmzAlertContract.extractDismissNotificationId(intent)
+    if (dismissId != null) {
+      runCatching { NotificationManagerCompat.from(this).cancel(dismissId) }
+    }
+    if (DmzAlertContract.isOpenDmzIntent(intent)) {
+      DmzAlertContract.clearOpenDmzExtras(intent)
+      viewModel.openDmzFromNotification()
+      return
+    }
     val action = WidgetLaunchContract.parseLaunchAction(intent)
     WidgetLaunchContract.clearLaunchExtras(intent)
     if (action != null) {
@@ -366,7 +377,10 @@ private fun CadenceApp(
                 onSelectSubTab = viewModel::selectDmzSubTab,
                 onAddTally = viewModel::addTallyEntry,
                 onUndoTally = viewModel::undoLastTallyEntry,
+                onDeleteTallyEntry = viewModel::deleteTallyEntry,
                 onOpenRecurringWizard = viewModel::openRecurringWizard,
+                onConsumeOpenTallyCustomRequest = viewModel::consumeOpenTallyCustomRequest,
+                onConsumeOpenTallyHistoryRequest = viewModel::consumeOpenTallyHistoryRequest,
                 onSheetOpenChange = { dmzSheetOpen = it },
                 modifier = Modifier.fillMaxSize(),
               )
@@ -483,6 +497,11 @@ private fun CadenceApp(
               onDismissBackupError = viewModel::dismissBackupError,
               onResetOnboarding = viewModel::resetOnboarding,
               onBack = viewModel::closeSettings,
+              onUpdateDmzAlertsEnabled = viewModel::updateDmzAlertsEnabled,
+              onUpdateDmzAlertThreeDaysBefore = viewModel::updateDmzAlertThreeDaysBefore,
+              onUpdateDmzAlertDayOf = viewModel::updateDmzAlertDayOf,
+              onUpdateDmzAlertTime = viewModel::updateDmzAlertTime,
+              onDmzAlertPermissionDenied = viewModel::notifyDmzAlertPermissionDenied,
               modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing),

@@ -1,8 +1,11 @@
 package com.example.widget
 
 import com.example.domain.BudgetMathCalculator
+import com.example.domain.DmzEngine
 import com.example.model.AccountRole
 import com.example.model.BudgetData
+import com.example.model.DmzItem
+import com.example.model.DmzItemType
 import com.example.model.Transaction
 import com.example.model.TransactionType
 import com.example.model.WantsBudgetStatus
@@ -13,6 +16,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -22,6 +26,21 @@ data class WidgetRecentItem(
   val shortDate: String,
   val formattedAmount: String,
   val type: TransactionType,
+)
+
+data class WidgetNextDueBadge(
+  val text: String,
+  val isUrgent: Boolean,
+  val isOverdue: Boolean,
+  val isBnpl: Boolean,
+)
+
+data class WidgetFavoritePill(
+  val favoriteId: String,
+  val label: String,
+  val amountText: String,
+  val accountId: String,
+  val isWantsAccount: Boolean,
 )
 
 data class WidgetDashboardModel(
@@ -36,6 +55,10 @@ data class WidgetDashboardModel(
   val wantsSummaryText: String,
   val wantsProgressPercent: Int,
   val recentItems: List<WidgetRecentItem>,
+  val compactNeedsText: String = "",
+  val compactWantsText: String = "",
+  val nextDueBadge: WidgetNextDueBadge? = null,
+  val quickLogFavorites: List<WidgetFavoritePill> = emptyList(),
 )
 
 object WidgetSnapshotBuilder {
@@ -47,6 +70,7 @@ object WidgetSnapshotBuilder {
     today: LocalDate = LocalDate.now(),
     zoneId: ZoneId = ZoneId.systemDefault(),
   ): WidgetDashboardModel {
+    val nextDueBadge = buildNextDueBadge(data.dmzItems, today)
     val isConfigured = data.settings.onboardingComplete && data.accounts.isNotEmpty()
     if (!isConfigured) {
       val daysLeft = BudgetMathCalculator.daysRemainingIncludingToday(today = today)
@@ -63,6 +87,10 @@ object WidgetSnapshotBuilder {
         wantsSummaryText = "",
         wantsProgressPercent = 0,
         recentItems = emptyList(),
+        compactNeedsText = "",
+        compactWantsText = "",
+        nextDueBadge = nextDueBadge,
+        quickLogFavorites = emptyList(),
       )
     }
 
@@ -122,6 +150,17 @@ object WidgetSnapshotBuilder {
       ""
     }
 
+    val compactNeedsText = if (hasNeeds) {
+      "Needs ${formatCompactDollars(snapshot.needsBalanceCents)}"
+    } else {
+      ""
+    }
+    val compactWantsText = if (hasWants) {
+      "Wants ${formatCompactDollars(snapshot.wantsBalanceCents)}"
+    } else {
+      ""
+    }
+
     val accountsById = data.accounts.associateBy { it.id }
     val categoriesById = data.categories.associateBy { it.id }
     val recentItems = data.transactions
@@ -144,6 +183,27 @@ object WidgetSnapshotBuilder {
         )
       }
 
+    // Prioritize Expense favorites (matching 1-tap quick-log default), then any other favorites
+    val quickLogFavorites = data.favorites
+      .asSequence()
+      .filter { fav -> accountsById.containsKey(fav.accountId) }
+      .sortedWith(
+        compareBy<com.example.model.FavoriteEntry> { it.type != TransactionType.EXPENSE }
+          .thenBy { it.sortOrder },
+      )
+      .take(3)
+      .map { fav ->
+        val account = accountsById[fav.accountId]
+        WidgetFavoritePill(
+          favoriteId = fav.id,
+          label = fav.label,
+          amountText = formatCompactDollars(fav.amountCents),
+          accountId = fav.accountId,
+          isWantsAccount = account?.role == AccountRole.WANTS,
+        )
+      }
+      .toList()
+
     return WidgetDashboardModel(
       isConfigured = true,
       hasNeedsAccount = hasNeeds,
@@ -156,7 +216,62 @@ object WidgetSnapshotBuilder {
       wantsSummaryText = wantsSummaryText,
       wantsProgressPercent = wantsProgressPercent,
       recentItems = recentItems,
+      compactNeedsText = compactNeedsText,
+      compactWantsText = compactWantsText,
+      nextDueBadge = nextDueBadge,
+      quickLogFavorites = quickLogFavorites,
     )
+  }
+
+  /**
+   * Builds a compact read-only DMZ next-due / BNPL micro-badge (e.g. "Next: $45 in 3d"
+   * or "Next: $45 · 3 left"). Returns null cleanly when no DMZ items are pending.
+   * Never mutates live History, Needs, Wants, or Safe-to-Spend math.
+   */
+  internal fun buildNextDueBadge(
+    dmzItems: List<DmzItem>,
+    today: LocalDate,
+  ): WidgetNextDueBadge? {
+    if (dmzItems.isEmpty()) return null
+    val nextItem = DmzEngine.sortItems(dmzItems, today).firstOrNull() ?: return null
+    val daysDelta = ChronoUnit.DAYS.between(today, nextItem.nextDueDate)
+    val amount = formatCompactDollars(nextItem.currentDueAmountCents)
+    val isBnpl = nextItem.type == DmzItemType.BNPL
+    val remaining = nextItem.remainingCount?.takeIf { isBnpl && it > 0 }
+
+    val text = when {
+      daysDelta < 0L -> {
+        val lateDays = -daysDelta
+        if (remaining != null) "Late: $amount · $remaining left" else "Late: $amount (${lateDays}d)"
+      }
+      daysDelta == 0L -> {
+        if (remaining != null) "Due today: $amount · $remaining left" else "Due: $amount today"
+      }
+      daysDelta <= 30L -> {
+        if (remaining != null) "Next: $amount in ${daysDelta}d · $remaining left" else "Next: $amount in ${daysDelta}d"
+      }
+      else -> {
+        if (remaining != null) "Next: $amount · $remaining left" else "Next: $amount in ${daysDelta}d"
+      }
+    }
+
+    return WidgetNextDueBadge(
+      text = text,
+      isUrgent = daysDelta <= 0L,
+      isOverdue = daysDelta < 0L,
+      isBnpl = isBnpl,
+    )
+  }
+
+  internal fun formatCompactDollars(cents: Long): String {
+    val isNegative = cents < 0L
+    val absCents = if (cents == Long.MIN_VALUE) Long.MAX_VALUE else kotlin.math.abs(cents)
+    return if (absCents % 100L == 0L) {
+      val formatted = CurrencyFormatter.formatCad(absCents).removeSuffix(".00")
+      if (isNegative) "-$formatted" else formatted
+    } else {
+      CurrencyFormatter.formatCad(cents)
+    }
   }
 
   private fun computeWantsMonthProgressPercent(

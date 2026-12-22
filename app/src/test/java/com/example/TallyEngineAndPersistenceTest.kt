@@ -140,10 +140,149 @@ class TallyEngineAndPersistenceTest {
     val janSnapshot = TallyEngine.buildSnapshot(entries, jan2027)
     assertEquals("January 2027", janSnapshot.currentMonthLabel)
     assertEquals(0L, janSnapshot.currentMonthTotalCents)
+    assertTrue(janSnapshot.currentMonthEntries.isEmpty())
     assertFalse(janSnapshot.canUndoCurrentMonth)
     assertEquals(listOf("2026-12", "2026-11", "2026-10"), janSnapshot.pastMonths.map { it.yearMonth })
     assertEquals("December 2026", janSnapshot.pastMonths[0].monthLabel)
     assertEquals(1_125L, janSnapshot.pastMonths[0].totalCents)
+    // Archived December entries are preserved newest-first alongside summary total/count
+    assertEquals(2, janSnapshot.pastMonths[0].entryCount)
+    assertEquals(listOf("dec_2", "dec_1"), janSnapshot.pastMonths[0].entries.map { it.id })
+    assertEquals(listOf("oct_2", "oct_1"), janSnapshot.pastMonths[2].entries.map { it.id })
+    assertEquals(listOf("dec_2", "dec_1"), janSnapshot.entriesForYearMonth("2026-12").map { it.id })
+  }
+
+  @Test
+  fun deleteEntryInMonth_deletesOnlyActiveMonthEntryAndKeepsTotalsAndUndoInSync() {
+    val nov2026 = YearMonth.of(2026, 11)
+    val dec2026 = YearMonth.of(2026, 12)
+
+    var entries = emptyList<TallyEntry>()
+    entries = TallyEngine.addEntry(entries, 2_000L, nov2026, timestampEpochMillis = 1_000L, id = "nov_1")
+    entries = TallyEngine.addEntry(entries, 100L, dec2026, timestampEpochMillis = 2_000L, id = "dec_1")
+    entries = TallyEngine.addEntry(entries, 500L, dec2026, timestampEpochMillis = 3_000L, id = "dec_2")
+    entries = TallyEngine.addEntry(entries, 1_000L, dec2026, timestampEpochMillis = 4_000L, id = "dec_3")
+
+    // Deleting a middle active-month entry recalculates active total & count cleanly
+    entries = TallyEngine.deleteEntryInMonth(entries, "dec_2", dec2026)
+    val snapAfterMiddleDelete = TallyEngine.buildSnapshot(entries, dec2026)
+    assertEquals(1_100L, snapAfterMiddleDelete.currentMonthTotalCents)
+    assertEquals(2, snapAfterMiddleDelete.currentMonthEntryCount)
+    assertEquals(listOf("dec_3", "dec_1"), snapAfterMiddleDelete.currentMonthEntries.map { it.id })
+    assertTrue(snapAfterMiddleDelete.canUndoCurrentMonth)
+
+    // Attempting to delete an archived past-month entry is ignored
+    entries = TallyEngine.deleteEntryInMonth(entries, "nov_1", dec2026)
+    assertEquals(1, TallyEngine.buildSnapshot(entries, dec2026).pastMonths.size)
+    assertEquals(2_000L, TallyEngine.buildSnapshot(entries, dec2026).pastMonths.first().totalCents)
+
+    // Undo after per-entry delete still removes the newest remaining active-month entry (dec_3)
+    entries = TallyEngine.undoLastInMonth(entries, dec2026)
+    val snapAfterUndo = TallyEngine.buildSnapshot(entries, dec2026)
+    assertEquals(100L, snapAfterUndo.currentMonthTotalCents)
+    assertEquals(listOf("dec_1"), snapAfterUndo.currentMonthEntries.map { it.id })
+
+    // Deleting the last remaining active-month entry brings total to $0.00 and disables Undo
+    entries = TallyEngine.deleteEntryInMonth(entries, "dec_1", dec2026)
+    val snapAfterEmpty = TallyEngine.buildSnapshot(entries, dec2026)
+    assertEquals(0L, snapAfterEmpty.currentMonthTotalCents)
+    assertEquals(0, snapAfterEmpty.currentMonthEntryCount)
+    assertFalse(snapAfterEmpty.canUndoCurrentMonth)
+    assertEquals(listOf("nov_1"), snapAfterEmpty.pastMonths.first().entries.map { it.id })
+  }
+
+  @Test
+  fun formatEntryTimestamp_rendersDayDateAndTime() {
+    val zoneUtc = java.time.ZoneOffset.UTC
+    // Thursday, Dec 10, 2026 at 2:14 PM UTC
+    val millis = java.time.ZonedDateTime.of(2026, 12, 10, 14, 14, 0, 0, zoneUtc)
+      .toInstant()
+      .toEpochMilli()
+    val formatted = TallyEngine.formatEntryTimestamp(millis, zoneId = zoneUtc, locale = java.util.Locale.US)
+    assertEquals("Thu, Dec 10 · 2:14 PM", formatted)
+  }
+
+  @Test
+  fun persistence_groupedTallyMonthsSchemaLegacyMigrationAndMalformedRecovery() = runTest {
+    val tempDir = kotlin.io.path.createTempDirectory("cadence_tally_schema_test").toFile()
+    try {
+      val repo = LocalJsonRepository(storageDir = tempDir)
+
+      // 1. Legacy flat "tallyEntries" JSON migrates cleanly on load and backup restore
+      val legacyFlatJson = """
+        {
+          "schemaVersion": 1,
+          "settings": { "onboardingComplete": true, "activeMonthKey": "2026-12", "wantsKeepPercent": 20 },
+          "accounts": [
+            {
+              "id": "acc_wants", "name": "Wants", "role": "WANTS",
+              "currentBalanceCents": 50000, "startOfMonthBalanceCents": 50000, "monthInflowCents": 50000
+            }
+          ],
+          "categories": [
+            { "id": "cat_needs", "name": "Needs", "kind": "EXPENSE", "parentId": null },
+            { "id": "cat_wants", "name": "Wants", "kind": "EXPENSE", "parentId": null },
+            { "id": "cat_income", "name": "Income", "kind": "INCOME", "parentId": null }
+          ],
+          "transactions": [],
+          "tallyEntries": [
+            { "id": "leg_nov", "yearMonth": "2026-11", "amountCents": 1500, "timestampEpochMillis": 1000 },
+            { "id": "leg_dec", "yearMonth": "2026-12", "amountCents": 777, "timestampEpochMillis": 2000 }
+          ]
+        }
+      """.trimIndent()
+      File(tempDir, LocalJsonRepository.DEFAULT_FILE_NAME).writeText(legacyFlatJson)
+
+      val migrated = repo.load()
+      assertEquals(2, migrated.tallyEntries.size)
+      assertEquals("leg_nov", migrated.tallyEntries[0].id)
+      assertEquals("leg_dec", migrated.tallyEntries[1].id)
+
+      // 2. Saving writes grouped "tallyMonths" records with derived totalCents/entryCount and no note/label/category
+      repo.save(migrated)
+      val savedRaw = File(tempDir, LocalJsonRepository.DEFAULT_FILE_NAME).readText()
+      assertTrue(savedRaw.contains("\"tallyMonths\""))
+      assertFalse(savedRaw.contains("\"tallyEntries\""))
+      assertTrue(savedRaw.contains("\"totalCents\": 1500"))
+      assertTrue(savedRaw.contains("\"totalCents\": 777"))
+      assertTrue(savedRaw.contains("\"entryCount\": 1"))
+      val tallyMonthsSection = savedRaw.substringAfter("\"tallyMonths\"")
+      assertFalse(tallyMonthsSection.contains("\"note\""))
+      assertFalse(tallyMonthsSection.contains("\"label\""))
+      assertFalse(tallyMonthsSection.contains("\"category\""))
+
+      // Reloading grouped schema matches migrated entries identically
+      val reloadedGrouped = repo.load()
+      assertEquals(migrated.tallyEntries, reloadedGrouped.tallyEntries)
+
+      // 3. Malformed "tallyMonths" resets tally state cleanly to empty without crashing or harming live accounts
+      val corruptedTallyJson = """
+        {
+          "schemaVersion": 1,
+          "settings": { "onboardingComplete": true, "activeMonthKey": "2026-12", "wantsKeepPercent": 20 },
+          "accounts": [
+            {
+              "id": "acc_wants", "name": "Wants", "role": "WANTS",
+              "currentBalanceCents": 50000, "startOfMonthBalanceCents": 50000, "monthInflowCents": 50000
+            }
+          ],
+          "categories": [
+            { "id": "cat_needs", "name": "Needs", "kind": "EXPENSE", "parentId": null },
+            { "id": "cat_wants", "name": "Wants", "kind": "EXPENSE", "parentId": null },
+            { "id": "cat_income", "name": "Income", "kind": "INCOME", "parentId": null }
+          ],
+          "transactions": [],
+          "tallyMonths": "not-an-array-corrupted"
+        }
+      """.trimIndent()
+      File(tempDir, LocalJsonRepository.DEFAULT_FILE_NAME).writeText(corruptedTallyJson)
+
+      val recovered = repo.load()
+      assertTrue(recovered.tallyEntries.isEmpty())
+      assertEquals(50_000L, recovered.accounts.first().currentBalanceCents)
+    } finally {
+      tempDir.deleteRecursively()
+    }
   }
 
   @Test

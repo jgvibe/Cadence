@@ -14,6 +14,24 @@ data class BnplSplit(
   val remainderCents: Long = finalAmountCents - baseAmountCents,
 )
 
+data class DerivedBnplInstallments(
+  val baseAmountCents: Long,
+  val currentDueAmountCents: Long,
+  val finalAmountCents: Long,
+  val remainderCents: Long,
+  val effectiveStackedCount: Int,
+  val scheduleCents: List<Long>,
+)
+
+data class DmzRecomputeResult(
+  val items: List<DmzItem>,
+  val sortedItems: List<DmzItem>,
+  val dueThisMonthCents: Long,
+  val totalBnplRemainingCents: Long,
+  val hasDueOrOverdue: Boolean,
+  val didMutateItems: Boolean,
+)
+
 enum class DmzCadencePreset {
   WEEKLY,
   BIWEEKLY,
@@ -348,6 +366,175 @@ object DmzEngine {
     return List(safeCount) { index ->
       if (index == safeCount - 1) split.finalAmountCents else split.baseAmountCents
     }
+  }
+
+  /**
+   * Derives Base Amount and Current Due strictly from [remainingTotalCents] and [remainingCount]
+   * with deterministic penny-remainder handling so all remaining installments sum exactly to
+   * [remainingTotalCents].
+   */
+  fun deriveBnplInstallments(
+    remainingTotalCents: Long,
+    remainingCount: Int,
+    stackedCount: Int = 1,
+  ): DerivedBnplInstallments {
+    val safeCount = remainingCount.coerceAtLeast(1)
+    val safeTotal = remainingTotalCents.coerceAtLeast(0L)
+    val safeStacked = stackedCount.coerceIn(1, safeCount)
+    val split = splitBnplAmount(safeTotal, safeCount)
+    val schedule = buildBnplInstallmentSchedule(safeTotal, safeCount)
+    val currentDue = when {
+      safeCount == 1 -> split.finalAmountCents
+      safeStacked >= safeCount -> safeTotal
+      else -> (split.baseAmountCents * safeStacked.toLong()).coerceAtMost(safeTotal)
+    }
+    return DerivedBnplInstallments(
+      baseAmountCents = split.baseAmountCents,
+      currentDueAmountCents = currentDue,
+      finalAmountCents = split.finalAmountCents,
+      remainderCents = split.remainderCents,
+      effectiveStackedCount = safeStacked,
+      scheduleCents = schedule,
+    )
+  }
+
+  /**
+   * Builds an updated BNPL item from edit-sheet inputs, treating [remainingTotalCents] and
+   * [remainingCount] as the sole source of truth for Base Amount and Current Due.
+   */
+  fun applyBnplEdit(
+    original: DmzItem,
+    name: String,
+    provider: String,
+    accountId: String,
+    categoryId: String?,
+    nextDueDate: LocalDate,
+    intervalCount: Int,
+    intervalUnit: DmzIntervalUnit,
+    remainingCount: Int,
+    remainingTotalCents: Long,
+    hasInterest: Boolean,
+  ): DmzItem {
+    val safeCount = remainingCount.coerceAtLeast(1)
+    val safeTotal = remainingTotalCents.coerceAtLeast(1L)
+    val derived = deriveBnplInstallments(
+      remainingTotalCents = safeTotal,
+      remainingCount = safeCount,
+      stackedCount = original.stackedCount,
+    )
+    val dateChanged = nextDueDate != original.nextDueDate
+    return original.copy(
+      type = DmzItemType.BNPL,
+      name = name.trim(),
+      provider = provider.trim(),
+      accountId = accountId,
+      categoryId = categoryId,
+      anchorDate = if (dateChanged) nextDueDate else original.anchorDate,
+      nextDueDate = nextDueDate,
+      intervalCount = intervalCount.coerceAtLeast(1),
+      intervalUnit = intervalUnit,
+      baseAmountCents = derived.baseAmountCents.coerceAtLeast(1L),
+      currentDueAmountCents = derived.currentDueAmountCents.coerceAtLeast(1L),
+      stackedCount = derived.effectiveStackedCount,
+      remainingCount = safeCount,
+      remainingTotalCents = safeTotal,
+      hasInterest = hasInterest,
+    )
+  }
+
+  /**
+   * Reconciles a persisted DMZ item's derived installment fields against its source-of-truth
+   * remaining total and remaining count while preserving valid mid-cycle partial/overpayment
+   * reductions. Returns the same instance when no values need repair.
+   */
+  fun reconcileDerivedItem(item: DmzItem): DmzItem {
+    if (item.type != DmzItemType.BNPL) {
+      val safeStacked = item.stackedCount.coerceAtLeast(1)
+      return if (safeStacked != item.stackedCount) item.copy(stackedCount = safeStacked) else item
+    }
+
+    val remCount = (item.remainingCount ?: 1).coerceAtLeast(1)
+    val safeStacked = item.stackedCount.coerceIn(1, remCount)
+    val remTotal = (item.remainingTotalCents ?: item.currentDueAmountCents).coerceAtLeast(1L)
+
+    val futureCount = remCount - safeStacked
+    val isValidMidCycleAdjustment =
+      futureCount > 0 &&
+        item.baseAmountCents > 0L &&
+        item.currentDueAmountCents in 1L until (item.baseAmountCents * safeStacked.toLong()).coerceAtMost(remTotal) &&
+        run {
+          val futureTotal = remTotal - item.currentDueAmountCents
+          val expectedFutureBaseSum = item.baseAmountCents * futureCount.toLong()
+          val remainder = futureTotal - expectedFutureBaseSum
+          remainder in 0L until remCount.toLong()
+        }
+
+    if (isValidMidCycleAdjustment) {
+      return if (
+        item.remainingCount != remCount ||
+        item.remainingTotalCents != remTotal ||
+        item.stackedCount != safeStacked
+      ) {
+        item.copy(
+          remainingCount = remCount,
+          remainingTotalCents = remTotal,
+          stackedCount = safeStacked,
+        )
+      } else {
+        item
+      }
+    }
+
+    val derived = deriveBnplInstallments(
+      remainingTotalCents = remTotal,
+      remainingCount = remCount,
+      stackedCount = safeStacked,
+    )
+    val resolvedBase = derived.baseAmountCents.coerceAtLeast(1L)
+    val resolvedCurrentDue = derived.currentDueAmountCents.coerceAtLeast(1L)
+
+    return if (
+      item.baseAmountCents == resolvedBase &&
+      item.currentDueAmountCents == resolvedCurrentDue &&
+      item.stackedCount == derived.effectiveStackedCount &&
+      item.remainingCount == remCount &&
+      item.remainingTotalCents == remTotal
+    ) {
+      item
+    } else {
+      item.copy(
+        baseAmountCents = resolvedBase,
+        currentDueAmountCents = resolvedCurrentDue,
+        stackedCount = derived.effectiveStackedCount,
+        remainingCount = remCount,
+        remainingTotalCents = remTotal,
+      )
+    }
+  }
+
+  /**
+   * Runs a full derived-math recompute pass across all DMZ items and hero aggregates.
+   */
+  fun recomputeDerivedState(
+    items: List<DmzItem>,
+    today: LocalDate = LocalDate.now(),
+  ): DmzRecomputeResult {
+    var mutated = false
+    val reconciled = items.map { item ->
+      val updated = reconcileDerivedItem(item)
+      if (updated != item) {
+        mutated = true
+      }
+      updated
+    }
+    return DmzRecomputeResult(
+      items = reconciled,
+      sortedItems = sortItems(reconciled, today),
+      dueThisMonthCents = calculateDueThisMonthCents(reconciled, today),
+      totalBnplRemainingCents = calculateTotalBnplRemainingCents(reconciled),
+      hasDueOrOverdue = hasDueTodayOrOverdue(reconciled, today),
+      didMutateItems = mutated,
+    )
   }
 
   /**

@@ -1,5 +1,15 @@
 package com.example.ui.dmz
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,12 +34,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EventRepeat
 import androidx.compose.material.icons.outlined.FastForward
 import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,6 +68,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -77,6 +91,8 @@ import com.example.util.CurrencyFormatter
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val dmzRowDateFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.CANADA)
 
@@ -91,18 +107,56 @@ fun DmzScreen(
   onAddTally: (Long) -> Unit = {},
   onUndoTally: () -> Unit = {},
   onOpenRecurringWizard: () -> Unit = {},
+  onRefreshDmz: () -> Unit = {},
   onSheetOpenChange: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
   val haptics = LocalHapticFeedback.current
-  val today = remember(state.data.dmzItems) { LocalDate.now() }
+  val today = remember(state.data.dmzItems, state.dmzSyncNonce) { LocalDate.now() }
 
   var payingItem by remember { mutableStateOf<DmzItem?>(null) }
   var editingItem by remember { mutableStateOf<DmzItem?>(null) }
   var deletingItem by remember { mutableStateOf<DmzItem?>(null) }
   var showCustomTallyDialog by remember { mutableStateOf(false) }
+
+  // Brief feedback state for Refresh / Re-sync (fires even on no-op/unchanged sync)
+  var lastHandledSyncNonce by remember { mutableLongStateOf(state.dmzSyncNonce) }
+  var showSyncedPill by remember { mutableStateOf(false) }
+  val refreshIconRotation = remember { Animatable(0f) }
+  val refreshIconScale = remember { Animatable(1f) }
+
+  LaunchedEffect(state.dmzSyncNonce) {
+    if (state.dmzSyncNonce > lastHandledSyncNonce) {
+      lastHandledSyncNonce = state.dmzSyncNonce
+      showSyncedPill = true
+      val targetRotation = refreshIconRotation.value + 360f
+      val spinJob = launch {
+        refreshIconRotation.animateTo(
+          targetValue = targetRotation,
+          animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        )
+      }
+      val pulseJob = launch {
+        refreshIconScale.animateTo(
+          targetValue = 1.18f,
+          animationSpec = tween(durationMillis = 140),
+        )
+        refreshIconScale.animateTo(
+          targetValue = 1f,
+          animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+          ),
+        )
+      }
+      spinJob.join()
+      pulseJob.join()
+      delay(1300L)
+      showSyncedPill = false
+    }
+  }
 
   val anySheetOpen = payingItem != null ||
     editingItem != null ||
@@ -149,7 +203,7 @@ fun DmzScreen(
         .fillMaxSize()
         .widthIn(max = 560.dp),
     ) {
-      // Screen title + direct "+ Add" button (Bills view) + compact Bills | Tallies toggle
+      // Screen title + compact Refresh + direct "+ Add" button (Bills view) + compact Bills | Tallies toggle
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -165,11 +219,46 @@ fun DmzScreen(
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.weight(1f, fill = false),
         )
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+          Surface(
+            shape = tokens.chipShape,
+            color = if (showSyncedPill) tokens.statusGreenBg else tokens.cardColor,
+            border = if (showSyncedPill) {
+              BorderStroke(1.dp, tokens.statusGreen.copy(alpha = 0.65f))
+            } else {
+              tokens.cardBorder()
+            },
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .clip(tokens.chipShape)
+              .clickable(enabled = !state.isDmzRefreshing) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onRefreshDmz()
+              }
+              .testTag("dmz_refresh_button"),
+          ) {
+            Box(
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Refresh,
+                contentDescription = stringResource(R.string.dmz_refresh_cd),
+                tint = if (showSyncedPill) tokens.statusGreen else tokens.textSecondary,
+                modifier = Modifier
+                  .size(17.dp)
+                  .graphicsLayer {
+                    rotationZ = refreshIconRotation.value
+                    scaleX = refreshIconScale.value
+                    scaleY = refreshIconScale.value
+                  },
+              )
+            }
+          }
           if (state.dmzSubTab == DmzSubTab.BILLS) {
             Surface(
               shape = tokens.chipShape,
@@ -185,9 +274,9 @@ fun DmzScreen(
                 .testTag("dmz_add_recurring_button"),
             ) {
               Row(
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
               ) {
                 Icon(
                   imageVector = Icons.Outlined.Add,
@@ -398,6 +487,52 @@ fun DmzScreen(
         }
       }
     }
+
+    // Brief non-shifting "Synced" indicator pill below header on refresh completion
+    AnimatedVisibility(
+      visible = showSyncedPill,
+      enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.92f, animationSpec = tween(150)),
+      exit = fadeOut(tween(220)) + scaleOut(targetScale = 0.94f, animationSpec = tween(220)),
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .widthIn(max = 560.dp)
+        .fillMaxWidth()
+        .padding(top = 56.dp, end = 16.dp),
+    ) {
+      Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.CenterEnd,
+      ) {
+        Surface(
+          shape = tokens.chipShape,
+          color = tokens.statusGreenBg,
+          border = BorderStroke(1.dp, tokens.statusGreen.copy(alpha = 0.65f)),
+          shadowElevation = 2.dp,
+          modifier = Modifier.testTag("dmz_synced_indicator"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Check,
+              contentDescription = null,
+              tint = tokens.statusGreenOnBg,
+              modifier = Modifier.size(13.dp),
+            )
+            Text(
+              text = stringResource(R.string.dmz_synced_indicator),
+              style = MaterialTheme.typography.labelSmall.copy(
+                color = tokens.statusGreenOnBg,
+                fontWeight = FontWeight.SemiBold,
+              ),
+              maxLines = 1,
+            )
+          }
+        }
+      }
+    }
   }
 
   payingItem?.let { item ->
@@ -495,7 +630,7 @@ private fun DmzSubTabToggle(
               color = if (selected) cs.primary else tokens.textSecondary,
               fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             ),
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
           )
         }
       }

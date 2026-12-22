@@ -1,5 +1,7 @@
 package com.example
 
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
 import com.example.data.BackupValidationResult
 import com.example.data.LocalJsonRepository
 import com.example.domain.BudgetMathCalculator
@@ -8,12 +10,19 @@ import com.example.domain.DmzEngine
 import com.example.domain.DmzPaymentResult
 import com.example.domain.DmzProviderSelection
 import com.example.domain.DmzWizardRules
+import com.example.model.Account
+import com.example.model.AccountRole
+import com.example.model.AppSettings
+import com.example.model.BudgetData
 import com.example.model.DmzIntervalUnit
 import com.example.model.DmzItem
 import com.example.model.DmzItemType
 import com.example.model.StarterCategories
+import com.example.ui.BudgetUiState
+import com.example.ui.BudgetViewModel
 import java.io.File
 import java.time.LocalDate
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +31,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -769,5 +779,203 @@ class DmzEngineAndPersistenceTest {
     } finally {
       tempDir.deleteRecursively()
     }
+  }
+
+  // --- 8. v1.8 Total Left Driving BNPL Installment Math & Refresh / Re-sync ---
+
+  @Test
+  fun bnplTotalLeftEdit_77800To77880With3PaymentsLeft_recalculates25960WithNoStaleValues() {
+    val initial = DmzEngine.planBnplCreation(
+      id = "bnpl_778",
+      name = "GPU Upgrade",
+      provider = "Affirm",
+      accountId = "acc_wants",
+      categoryId = "cat_wants_online_shopping",
+      fullTotalCents = 77_800L, // $778.00
+      paymentCount = 3,
+      firstDueDate = LocalDate.of(2026, 4, 15),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+      hasInterest = false,
+      payFirstNow = false,
+    ).stagedItem!!
+
+    // Initial $778.00 / 3 -> $259.33, $259.33, $259.34 (sum = $778.00)
+    assertEquals(25_933L, initial.baseAmountCents)
+    assertEquals(25_933L, initial.currentDueAmountCents)
+    assertEquals(77_800L, initial.remainingTotalCents)
+    val initialDerived = DmzEngine.deriveBnplInstallments(77_800L, 3)
+    assertEquals(listOf(25_933L, 25_933L, 25_934L), initialDerived.scheduleCents)
+    assertEquals(77_800L, initialDerived.scheduleCents.sum())
+
+    // Edit Total Left 778.00 -> 778.80 with 3 payments left -> must recalculate to 259.60 (no stale 259.33)
+    val edited = DmzEngine.applyBnplEdit(
+      original = initial,
+      name = initial.name,
+      provider = initial.provider,
+      accountId = initial.accountId,
+      categoryId = initial.categoryId,
+      nextDueDate = initial.nextDueDate,
+      intervalCount = initial.intervalCount,
+      intervalUnit = initial.intervalUnit,
+      remainingCount = 3,
+      remainingTotalCents = 77_880L,
+      hasInterest = initial.hasInterest,
+    )
+    assertEquals(77_880L, edited.remainingTotalCents)
+    assertEquals(3, edited.remainingCount)
+    assertEquals(25_960L, edited.baseAmountCents)
+    assertEquals(25_960L, edited.currentDueAmountCents)
+
+    val editedDerived = DmzEngine.deriveBnplInstallments(77_880L, 3)
+    assertEquals(listOf(25_960L, 25_960L, 25_960L), editedDerived.scheduleCents)
+    assertEquals(77_880L, editedDerived.scheduleCents.sum())
+    assertEquals(0L, editedDerived.remainderCents)
+
+    // Changing Payments Left 3 -> 4 on $778.80 recalculates deterministically to $194.70 x 4
+    val editedCount = DmzEngine.applyBnplEdit(
+      original = edited,
+      name = edited.name,
+      provider = edited.provider,
+      accountId = edited.accountId,
+      categoryId = edited.categoryId,
+      nextDueDate = edited.nextDueDate,
+      intervalCount = edited.intervalCount,
+      intervalUnit = edited.intervalUnit,
+      remainingCount = 4,
+      remainingTotalCents = 77_880L,
+      hasInterest = edited.hasInterest,
+    )
+    assertEquals(19_470L, editedCount.baseAmountCents)
+    assertEquals(19_470L, editedCount.currentDueAmountCents)
+    assertEquals(4, editedCount.remainingCount)
+
+    // Uneven penny remainder on $778.81 / 3 -> 259.60, 259.60, 259.61 (sums to $778.81)
+    val unevenDerived = DmzEngine.deriveBnplInstallments(77_881L, 3)
+    assertEquals(25_960L, unevenDerived.baseAmountCents)
+    assertEquals(25_960L, unevenDerived.currentDueAmountCents)
+    assertEquals(25_961L, unevenDerived.finalAmountCents)
+    assertEquals(77_881L, unevenDerived.scheduleCents.sum())
+
+    // Stacked (2x rolled) derivation preserves rolled currentDue while summing cleanly to Total Left
+    val stackedDerived = DmzEngine.deriveBnplInstallments(77_880L, 3, stackedCount = 2)
+    assertEquals(25_960L, stackedDerived.baseAmountCents)
+    assertEquals(51_920L, stackedDerived.currentDueAmountCents)
+    assertEquals(2, stackedDerived.effectiveStackedCount)
+    assertEquals(77_880L, stackedDerived.currentDueAmountCents + stackedDerived.finalAmountCents)
+  }
+
+  @Test
+  fun refreshDmz_repairsStalePersistedBnplAndRunsNoOpUnchangedRefreshPassWithFeedbackNonce() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val repo = LocalJsonRepository(app.applicationContext)
+    val today = LocalDate.now()
+
+    val staleItem = DmzItem(
+      id = "dmz_stale_77880",
+      type = DmzItemType.BNPL,
+      name = "Monitor",
+      provider = "Affirm",
+      accountId = "acc_wants",
+      categoryId = "cat_wants_online_shopping",
+      anchorDate = today.plusDays(2),
+      nextDueDate = today.plusDays(2),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+      baseAmountCents = 25_933L, // stale $259.33 from pre-1.8 edit
+      currentDueAmountCents = 25_933L, // stale $259.33 from pre-1.8 edit
+      stackedCount = 1,
+      remainingCount = 3,
+      remainingTotalCents = 77_880L, // $778.80 source of truth
+      hasInterest = false,
+    )
+
+    val midCycleOverpaidItem = DmzItem(
+      id = "dmz_overpaid_valid",
+      type = DmzItemType.BNPL,
+      name = "Camera",
+      provider = "Klarna",
+      accountId = "acc_wants",
+      categoryId = "cat_wants_online_shopping",
+      anchorDate = today.plusDays(5),
+      nextDueDate = today.plusDays(5),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+      baseAmountCents = 2_500L,
+      currentDueAmountCents = 1_500L, // $10 overpayment cascaded off next installment
+      stackedCount = 1,
+      remainingCount = 3,
+      remainingTotalCents = 6_500L, // 1500 + 2500 + 2500 = 6500
+      hasInterest = false,
+    )
+
+    val seed = BudgetData(
+      accounts = listOf(
+        Account("acc_needs", "Needs", AccountRole.NEEDS, 100_000L, 100_000L, 100_000L),
+        Account("acc_wants", "Wants", AccountRole.WANTS, 100_000L, 100_000L, 100_000L),
+      ),
+      categories = StarterCategories.defaults(),
+      transactions = emptyList(),
+      settings = AppSettings(
+        onboardingComplete = true,
+        activeMonthKey = BudgetMathCalculator.currentMonthKey(today),
+        wantsKeepPercent = 20,
+      ),
+      dmzItems = listOf(staleItem, midCycleOverpaidItem),
+    )
+    runBlocking { repo.save(seed) }
+
+    val vm = BudgetViewModel(app)
+    fun awaitMainCondition(predicate: (BudgetUiState.Main) -> Boolean): BudgetUiState.Main {
+      repeat(40) {
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        val state = vm.uiState.value
+        if (state is BudgetUiState.Main && predicate(state)) return state
+        Thread.sleep(15)
+      }
+      val finalState = vm.uiState.value as BudgetUiState.Main
+      assertTrue("Timed out waiting for BudgetUiState.Main condition", predicate(finalState))
+      return finalState
+    }
+
+    val initialMain = awaitMainCondition { true }
+    assertEquals(0L, initialMain.dmzSyncNonce)
+
+    // Pass 1: Real reload + derived-math recompute repairs stale $259.33 -> $259.60 and persists
+    vm.refreshDmz()
+    val afterRepair = awaitMainCondition { !it.isDmzRefreshing && it.dmzSyncNonce == 1L }
+    val repaired = afterRepair.dmzSortedItems.first { it.id == "dmz_stale_77880" }
+    assertEquals(25_960L, repaired.baseAmountCents)
+    assertEquals(25_960L, repaired.currentDueAmountCents)
+    assertEquals(77_880L, repaired.remainingTotalCents)
+
+    // Valid mid-cycle overpaid item stays intact
+    val preservedOverpaid = afterRepair.dmzSortedItems.first { it.id == "dmz_overpaid_valid" }
+    assertEquals(2_500L, preservedOverpaid.baseAmountCents)
+    assertEquals(1_500L, preservedOverpaid.currentDueAmountCents)
+    assertEquals(6_500L, preservedOverpaid.remainingTotalCents)
+
+    // Persisted JSON on disk now holds the repaired 259.60 values
+    val diskAfterRepair = repo.loadSync().dmzItems.first { it.id == "dmz_stale_77880" }
+    assertEquals(25_960L, diskAfterRepair.baseAmountCents)
+    assertEquals(25_960L, diskAfterRepair.currentDueAmountCents)
+
+    // Pass 2: No-op / unchanged refresh pass — values stay identical, didMutateItems == false,
+    // and dmzSyncNonce still increments so the UI plays rotation/pulse + "Synced" feedback.
+    val pureNoOpCheck = DmzEngine.recomputeDerivedState(afterRepair.data.dmzItems, today)
+    assertFalse(pureNoOpCheck.didMutateItems)
+    assertEquals(afterRepair.data.dmzItems, pureNoOpCheck.items)
+
+    val itemsBeforeNoOp = afterRepair.dmzSortedItems
+    val dueBeforeNoOp = afterRepair.dmzDueThisMonthCents
+    val totalBnplBeforeNoOp = afterRepair.dmzTotalBnplRemainingCents
+
+    vm.refreshDmz()
+    val afterNoOp = awaitMainCondition { !it.isDmzRefreshing && it.dmzSyncNonce == 2L }
+    assertEquals(2L, afterNoOp.dmzSyncNonce)
+    assertFalse(afterNoOp.isDmzRefreshing)
+    assertEquals(itemsBeforeNoOp, afterNoOp.dmzSortedItems)
+    assertEquals(dueBeforeNoOp, afterNoOp.dmzDueThisMonthCents)
+    assertEquals(totalBnplBeforeNoOp, afterNoOp.dmzTotalBnplRemainingCents)
   }
 }

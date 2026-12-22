@@ -368,6 +368,7 @@ private fun CadenceApp(
                 onAddTally = viewModel::addTallyEntry,
                 onUndoTally = viewModel::undoLastTallyEntry,
                 onOpenRecurringWizard = viewModel::openRecurringWizard,
+                onRefreshDmz = viewModel::refreshDmz,
                 onSheetOpenChange = { dmzSheetOpen = it },
                 modifier = Modifier.fillMaxSize(),
               )

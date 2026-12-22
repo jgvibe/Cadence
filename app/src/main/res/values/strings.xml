@@ -440,6 +440,16 @@
     <string name="dmz_pay_confirm">Log Payment</string>
     <string name="dmz_edit_sheet_title">Edit Item</string>
     <string name="dmz_edit_save">Save Changes</string>
+    <string name="dmz_edit_total_left_label">Total Left</string>
+    <string name="dmz_edit_payments_left_label">Payments Left</string>
+    <string name="dmz_edit_bill_amount_label">Per-Bill Amount</string>
+    <string name="dmz_edit_derived_heading">Derived from Total Left</string>
+    <string name="dmz_edit_base_amount_label">Base Amount</string>
+    <string name="dmz_edit_current_due_label">Current Due</string>
+    <string name="dmz_edit_final_payment_format">Final payment: %1$s · sums to %2$s</string>
+    <string name="dmz_edit_total_too_small_error">Total Left must be at least $0.01 per payment</string>
+    <string name="dmz_refresh_cd">Refresh and re-sync The DMZ</string>
+    <string name="dmz_synced_indicator">Synced</string>
     <string name="dmz_delete_title">Delete from The DMZ?</string>
     <string name="dmz_delete_body">Remove \"%1$s\"? Existing History entries will not be touched.</string>
     <string name="dmz_delete_confirm">Delete</string>

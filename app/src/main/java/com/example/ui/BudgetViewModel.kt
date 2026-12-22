@@ -222,6 +222,8 @@ sealed interface BudgetUiState {
     val dmzDueThisMonthCents: Long = 0L,
     val dmzTotalBnplRemainingCents: Long = 0L,
     val hasDmzDueOrOverdue: Boolean = false,
+    val isDmzRefreshing: Boolean = false,
+    val dmzSyncNonce: Long = 0L,
     val tallySnapshot: TallySnapshot = TallySnapshot("", "", 0L, 0, emptyList()),
   ) : BudgetUiState {
     val isCombinedSelected: Boolean
@@ -305,6 +307,8 @@ class BudgetViewModel(
   private var pendingWidgetAction: WidgetLaunchAction? = null
   private var lastFavoriteLogAtMs = 0L
   private var favoriteLogInFlight = false
+  private var dmzRefreshInFlight = false
+  private var dmzSyncCounter = 0L
 
   init {
     loadData()
@@ -531,6 +535,8 @@ class BudgetViewModel(
     overrideTransactionType: TransactionType? = null,
     overrideIsSettingsOpen: Boolean = previous?.isSettingsOpen ?: false,
     overrideIsRecurringWizardOpen: Boolean = previous?.isRecurringWizardOpen ?: false,
+    overrideIsDmzRefreshing: Boolean = previous?.isDmzRefreshing ?: false,
+    overrideDmzSyncNonce: Long = previous?.dmzSyncNonce ?: 0L,
   ): BudgetUiState.Main {
     val today = LocalDate.now()
     val activeMonthKey = data.settings.activeMonthKey
@@ -640,6 +646,8 @@ class BudgetViewModel(
       dmzDueThisMonthCents = dmzDueThisMonth,
       dmzTotalBnplRemainingCents = dmzBnplRemaining,
       hasDmzDueOrOverdue = hasDmzAlert,
+      isDmzRefreshing = overrideIsDmzRefreshing,
+      dmzSyncNonce = overrideDmzSyncNonce,
       tallySnapshot = tallySnapshot,
     )
   }
@@ -2325,14 +2333,67 @@ class BudgetViewModel(
   fun updateDmzItem(updatedItem: DmzItem) {
     val current = _uiState.value as? BudgetUiState.Main ?: return
     if (current.data.dmzItems.none { it.id == updatedItem.id }) return
+    val reconciledItem = DmzEngine.reconcileDerivedItem(updatedItem)
     val updatedData = current.data.copy(
-      dmzItems = current.data.dmzItems.map { if (it.id == updatedItem.id) updatedItem else it },
+      dmzItems = current.data.dmzItems.map { if (it.id == reconciledItem.id) reconciledItem else it },
     )
     persistAndRefresh(
       updatedData = updatedData,
       previous = current,
       snackbar = EntrySnackbarEvent.Updated(id = ++snackbarCounter),
     )
+  }
+
+  /**
+   * Reusable DMZ reload + derived-math recompute pass.
+   * Reloads persisted local JSON, reconciles any stale BNPL installment math against Total Left,
+   * persists repairs if needed, and always increments [BudgetUiState.Main.dmzSyncNonce] so
+   * the UI displays completion feedback even on a no-op/unchanged pass.
+   */
+  fun refreshDmz() {
+    val current = _uiState.value as? BudgetUiState.Main ?: return
+    if (dmzRefreshInFlight) return
+    dmzRefreshInFlight = true
+    _uiState.update { state ->
+      if (state is BudgetUiState.Main) state.copy(isDmzRefreshing = true) else state
+    }
+
+    viewModelScope.launch {
+      try {
+        val loaded = repository.load()
+        val today = LocalDate.now()
+        val recomputed = DmzEngine.recomputeDerivedState(loaded.dmzItems, today)
+        val normalizedData = if (recomputed.didMutateItems) {
+          loaded.copy(dmzItems = recomputed.items)
+        } else {
+          loaded
+        }
+        if (recomputed.didMutateItems) {
+          repository.save(normalizedData)
+        }
+        cachedData = normalizedData
+        syncAppearanceFromData(normalizedData)
+        val latest = _uiState.value as? BudgetUiState.Main ?: current
+        val nextNonce = ++dmzSyncCounter
+        val rebuilt = buildMainState(
+          data = normalizedData,
+          selectedTab = latest.selectedTab,
+          previous = latest,
+          overrideIsDmzRefreshing = false,
+          overrideDmzSyncNonce = nextNonce,
+        )
+        _uiState.value = maybeAttachRolloverDialog(rebuilt)
+      } finally {
+        dmzRefreshInFlight = false
+        _uiState.update { state ->
+          if (state is BudgetUiState.Main && state.isDmzRefreshing) {
+            state.copy(isDmzRefreshing = false)
+          } else {
+            state
+          }
+        }
+      }
+    }
   }
 
   fun deleteDmzItem(itemId: String) {

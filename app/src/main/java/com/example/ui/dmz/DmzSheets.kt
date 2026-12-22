@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -309,8 +310,7 @@ fun DmzEditItemSheet(
   var nextDueDate by remember(item.id) { mutableStateOf(item.nextDueDate) }
   var intervalCountInput by remember(item.id) { mutableStateOf(item.intervalCount.toString()) }
   var intervalUnit by remember(item.id) { mutableStateOf(item.intervalUnit) }
-  var baseAmountInput by remember(item.id) { mutableStateOf(CurrencyFormatter.formatEditable(item.baseAmountCents)) }
-  var currentDueInput by remember(item.id) { mutableStateOf(CurrencyFormatter.formatEditable(item.currentDueAmountCents)) }
+  var billAmountInput by remember(item.id) { mutableStateOf(CurrencyFormatter.formatEditable(item.baseAmountCents)) }
   var remainingCountInput by remember(item.id) { mutableStateOf((item.remainingCount ?: 1).toString()) }
   var remainingTotalInput by remember(item.id) {
     mutableStateOf(
@@ -323,19 +323,40 @@ fun DmzEditItemSheet(
   var showAccountSheet by remember { mutableStateOf(false) }
   var showCategorySheet by remember { mutableStateOf(false) }
 
-  val parsedBase = CurrencyFormatter.parseCadToCents(baseAmountInput) ?: 0L
-  val parsedCurrentDue = CurrencyFormatter.parseCadToCents(currentDueInput) ?: 0L
+  val parsedBillAmount = CurrencyFormatter.parseCadToCents(billAmountInput) ?: 0L
   val parsedInterval = intervalCountInput.toIntOrNull() ?: 0
   val parsedRemCount = remainingCountInput.toIntOrNull() ?: 0
   val parsedRemTotal = CurrencyFormatter.parseCadToCents(remainingTotalInput) ?: 0L
+  val derivedBnpl = remember(parsedRemTotal, parsedRemCount, item.stackedCount) {
+    if (parsedRemCount >= 1 && parsedRemTotal > 0L) {
+      DmzEngine.deriveBnplInstallments(
+        remainingTotalCents = parsedRemTotal,
+        remainingCount = parsedRemCount,
+        stackedCount = item.stackedCount,
+      )
+    } else {
+      null
+    }
+  }
+  val isTotalTooSmallForCount = type == DmzItemType.BNPL &&
+    parsedRemCount >= 1 &&
+    parsedRemTotal > 0L &&
+    parsedRemTotal < parsedRemCount.toLong()
+  val safeBillStacked = item.stackedCount.coerceAtLeast(1)
+  val derivedBillCurrentDue = parsedBillAmount * safeBillStacked.toLong()
 
   val isValid = name.trim().isNotEmpty() &&
     (type == DmzItemType.BILL || provider.trim().isNotEmpty()) &&
     selectedAccount != null &&
     parsedInterval >= 1 &&
-    parsedBase > 0L &&
-    parsedCurrentDue > 0L &&
-    (type == DmzItemType.BILL || (parsedRemCount >= 1 && parsedRemTotal > 0L))
+    when (type) {
+      DmzItemType.BILL -> parsedBillAmount > 0L
+      DmzItemType.BNPL -> parsedRemCount >= 1 &&
+        parsedRemTotal > 0L &&
+        derivedBnpl != null &&
+        derivedBnpl.baseAmountCents > 0L &&
+        derivedBnpl.currentDueAmountCents > 0L
+    }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -390,8 +411,15 @@ fun DmzEditItemSheet(
                 .clip(tokens.chipShape)
                 .clickable {
                   val previous = type
-                  type = t
-                  provider = DmzWizardRules.onUserModeSwitchRawProvider(previous, t, provider)
+                  if (previous != t) {
+                    type = t
+                    provider = DmzWizardRules.onUserModeSwitchRawProvider(previous, t, provider)
+                    if (t == DmzItemType.BILL && derivedBnpl != null && derivedBnpl.baseAmountCents > 0L) {
+                      billAmountInput = CurrencyFormatter.formatEditable(derivedBnpl.baseAmountCents)
+                    } else if (t == DmzItemType.BNPL && parsedBillAmount > 0L && item.type == DmzItemType.BILL) {
+                      remainingTotalInput = CurrencyFormatter.formatEditable(parsedBillAmount)
+                    }
+                  }
                 },
             ) {
               Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
@@ -433,56 +461,187 @@ fun DmzEditItemSheet(
           )
         }
 
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          OutlinedTextField(
-            value = baseAmountInput,
-            onValueChange = { raw -> baseAmountInput = raw.filter { it.isDigit() || it == '.' } },
-            label = { Text("Base Amount") },
-            prefix = { Text("$") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            shape = tokens.smallShape,
-            modifier = Modifier.weight(1f),
-          )
-          OutlinedTextField(
-            value = currentDueInput,
-            onValueChange = { raw -> currentDueInput = raw.filter { it.isDigit() || it == '.' } },
-            label = { Text("Current Due") },
-            prefix = { Text("$") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            shape = tokens.smallShape,
-            modifier = Modifier.weight(1f),
-          )
-        }
-
         if (type == DmzItemType.BNPL) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             OutlinedTextField(
+              value = remainingTotalInput,
+              onValueChange = { raw -> remainingTotalInput = raw.filter { it.isDigit() || it == '.' } },
+              label = { Text(stringResource(R.string.dmz_edit_total_left_label)) },
+              prefix = { Text("$") },
+              singleLine = true,
+              isError = isTotalTooSmallForCount,
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              shape = tokens.smallShape,
+              modifier = Modifier
+                .weight(1.15f)
+                .testTag("dmz_edit_total_left_input"),
+            )
+            OutlinedTextField(
               value = remainingCountInput,
               onValueChange = { raw -> remainingCountInput = raw.filter { it.isDigit() }.take(3) },
-              label = { Text("Payments Left") },
+              label = { Text(stringResource(R.string.dmz_edit_payments_left_label)) },
               singleLine = true,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
               shape = tokens.smallShape,
-              modifier = Modifier.weight(1f),
+              modifier = Modifier
+                .weight(0.85f)
+                .testTag("dmz_edit_payments_left_input"),
             )
-            OutlinedTextField(
-              value = remainingTotalInput,
-              onValueChange = { raw -> remainingTotalInput = raw.filter { it.isDigit() || it == '.' } },
-              label = { Text("Total Left") },
-              prefix = { Text("$") },
-              singleLine = true,
-              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          }
+
+          if (isTotalTooSmallForCount) {
+            Text(
+              text = stringResource(R.string.dmz_edit_total_too_small_error),
+              style = MaterialTheme.typography.bodySmall,
+              color = tokens.statusRed,
+            )
+          } else if (derivedBnpl != null && derivedBnpl.baseAmountCents > 0L) {
+            Surface(
               shape = tokens.smallShape,
-              modifier = Modifier.weight(1f),
-            )
+              color = cs.surfaceContainer,
+              border = tokens.cardBorder(),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("dmz_edit_derived_preview"),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = null,
+                    tint = tokens.textTertiary,
+                    modifier = Modifier.size(13.dp),
+                  )
+                  Text(
+                    text = stringResource(R.string.dmz_edit_derived_heading),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                      color = tokens.textSecondary,
+                      fontWeight = FontWeight.Medium,
+                    ),
+                  )
+                }
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                  ) {
+                    Text(
+                      text = stringResource(R.string.dmz_edit_base_amount_label),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = tokens.textTertiary,
+                    )
+                    Text(
+                      text = CurrencyFormatter.formatCad(derivedBnpl.baseAmountCents),
+                      style = tokens.moneyBodyStyle.copy(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = cs.onSurface,
+                        fontFeatureSettings = "tnum",
+                      ),
+                      modifier = Modifier.testTag("dmz_edit_derived_base_amount"),
+                    )
+                  }
+                  Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                  ) {
+                    val dueLabel = if (derivedBnpl.effectiveStackedCount > 1) {
+                      "${stringResource(R.string.dmz_edit_current_due_label)} (${derivedBnpl.effectiveStackedCount}x)"
+                    } else {
+                      stringResource(R.string.dmz_edit_current_due_label)
+                    }
+                    Text(
+                      text = dueLabel,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = tokens.textTertiary,
+                    )
+                    Text(
+                      text = CurrencyFormatter.formatCad(derivedBnpl.currentDueAmountCents),
+                      style = tokens.moneyBodyStyle.copy(
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = cs.primary,
+                        fontFeatureSettings = "tnum",
+                      ),
+                      modifier = Modifier.testTag("dmz_edit_derived_current_due"),
+                    )
+                  }
+                }
+                if (parsedRemCount > 1 && derivedBnpl.remainderCents > 0L) {
+                  Text(
+                    text = stringResource(
+                      R.string.dmz_edit_final_payment_format,
+                      CurrencyFormatter.formatCad(derivedBnpl.finalAmountCents),
+                      CurrencyFormatter.formatCad(parsedRemTotal),
+                    ),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                      color = tokens.textSecondary,
+                      fontFeatureSettings = "tnum",
+                    ),
+                    modifier = Modifier.testTag("dmz_edit_derived_final_note"),
+                  )
+                }
+              }
+            }
+          }
+        } else {
+          OutlinedTextField(
+            value = billAmountInput,
+            onValueChange = { raw -> billAmountInput = raw.filter { it.isDigit() || it == '.' } },
+            label = { Text(stringResource(R.string.dmz_edit_bill_amount_label)) },
+            prefix = { Text("$") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            shape = tokens.smallShape,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("dmz_edit_bill_amount_input"),
+          )
+          if (safeBillStacked > 1 && parsedBillAmount > 0L) {
+            Surface(
+              shape = tokens.smallShape,
+              color = cs.surfaceContainer,
+              border = tokens.cardBorder(),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "${stringResource(R.string.dmz_edit_current_due_label)} (${safeBillStacked}x rolled)",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = tokens.textSecondary,
+                )
+                Text(
+                  text = CurrencyFormatter.formatCad(derivedBillCurrentDue),
+                  style = tokens.moneyBodyStyle.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.primary,
+                    fontFeatureSettings = "tnum",
+                  ),
+                  modifier = Modifier.testTag("dmz_edit_derived_current_due"),
+                )
+              }
+            }
           }
         }
 
@@ -682,25 +841,42 @@ fun DmzEditItemSheet(
         Button(
           onClick = {
             if (!isValid) return@Button
-            val dateChanged = nextDueDate != item.nextDueDate
-            val updated = item.copy(
-              type = type,
-              name = name.trim(),
-              provider = if (type == DmzItemType.BILL) provider.trim().ifEmpty { "Bill" } else provider.trim(),
-              accountId = selectedAccount!!.id,
-              categoryId = categoryId?.takeIf { id -> scopedCategories.any { it.id == id } }
-                ?: BudgetEntryRules.defaultCategoryId(allCategories, accountRole, TransactionType.EXPENSE),
-              anchorDate = if (dateChanged) nextDueDate else item.anchorDate,
-              nextDueDate = nextDueDate,
-              intervalCount = parsedInterval.coerceAtLeast(1),
-              intervalUnit = intervalUnit,
-              baseAmountCents = parsedBase,
-              currentDueAmountCents = parsedCurrentDue,
-              stackedCount = item.stackedCount.coerceAtLeast(1),
-              remainingCount = if (type == DmzItemType.BNPL) parsedRemCount.coerceAtLeast(1) else null,
-              remainingTotalCents = if (type == DmzItemType.BNPL) parsedRemTotal.coerceAtLeast(parsedCurrentDue) else null,
-              hasInterest = type == DmzItemType.BNPL && hasInterest,
-            )
+            val resolvedCategoryId = categoryId?.takeIf { id -> scopedCategories.any { it.id == id } }
+              ?: BudgetEntryRules.defaultCategoryId(allCategories, accountRole, TransactionType.EXPENSE)
+            val updated = if (type == DmzItemType.BNPL) {
+              DmzEngine.applyBnplEdit(
+                original = item,
+                name = name,
+                provider = provider,
+                accountId = selectedAccount!!.id,
+                categoryId = resolvedCategoryId,
+                nextDueDate = nextDueDate,
+                intervalCount = parsedInterval,
+                intervalUnit = intervalUnit,
+                remainingCount = parsedRemCount,
+                remainingTotalCents = parsedRemTotal,
+                hasInterest = hasInterest,
+              )
+            } else {
+              val dateChanged = nextDueDate != item.nextDueDate
+              item.copy(
+                type = DmzItemType.BILL,
+                name = name.trim(),
+                provider = provider.trim().ifEmpty { "Bill" },
+                accountId = selectedAccount!!.id,
+                categoryId = resolvedCategoryId,
+                anchorDate = if (dateChanged) nextDueDate else item.anchorDate,
+                nextDueDate = nextDueDate,
+                intervalCount = parsedInterval.coerceAtLeast(1),
+                intervalUnit = intervalUnit,
+                baseAmountCents = parsedBillAmount,
+                currentDueAmountCents = derivedBillCurrentDue.coerceAtLeast(1L),
+                stackedCount = safeBillStacked,
+                remainingCount = null,
+                remainingTotalCents = null,
+                hasInterest = false,
+              )
+            }
             onSave(updated)
           },
           enabled = isValid,

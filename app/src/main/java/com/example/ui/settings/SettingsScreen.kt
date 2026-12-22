@@ -84,6 +84,7 @@ import com.example.model.CardStyle
 import com.example.model.Category
 import com.example.model.CornerStyle
 import com.example.model.FavoriteEntry
+import com.example.model.NavPillMode
 import com.example.model.ThemeMode
 import com.example.model.TransactionType
 import com.example.ui.BudgetUiState
@@ -128,6 +129,7 @@ fun SettingsScreen(
   onUpdateDmzAlertDayOf: (Boolean) -> Unit = {},
   onUpdateDmzAlertTime: (Int, Int) -> Unit = { _, _ -> },
   onDmzAlertPermissionDenied: (String) -> Unit = {},
+  onSelectNavPillMode: (NavPillMode) -> Unit = {},
 ) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
@@ -203,17 +205,23 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
 
-      // 0. Appearance Section (Stage 4.1)
+      // 0. Appearance & Navigation Pill Sections
       item {
-        AppearanceSectionCard(
-          settings = state.data.settings,
-          onSelectThemeMode = onSelectThemeMode,
-          onSelectAccentPreset = onSelectAccentPreset,
-          onSelectCardStyle = onSelectCardStyle,
-          onSelectCornerStyle = onSelectCornerStyle,
-          onSelectAmountFontStyle = onSelectAmountFontStyle,
-          onResetAppearance = onResetAppearance,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+          AppearanceSectionCard(
+            settings = state.data.settings,
+            onSelectThemeMode = onSelectThemeMode,
+            onSelectAccentPreset = onSelectAccentPreset,
+            onSelectCardStyle = onSelectCardStyle,
+            onSelectCornerStyle = onSelectCornerStyle,
+            onSelectAmountFontStyle = onSelectAmountFontStyle,
+            onResetAppearance = onResetAppearance,
+          )
+          NavigationPillSectionCard(
+            selectedMode = state.data.settings.navPillMode,
+            onSelectMode = onSelectNavPillMode,
+          )
+        }
       }
 
       // 1. Wants Keep Goal Card

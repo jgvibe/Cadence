@@ -95,6 +95,14 @@ enum class AmountFontStyle {
   CLEAN_SANS,
 }
 
+enum class NavPillMode {
+  ACTIVE_EXPANDED,
+  ICONS_ONLY,
+  TITLE_ONLY,
+  ICON_AND_TITLE,
+  LEGACY_DOTS,
+}
+
 data class AppSettings(
   val onboardingComplete: Boolean = false,
   val activeMonthKey: String,
@@ -109,6 +117,7 @@ data class AppSettings(
   val dmzAlertDayOf: Boolean = true,
   val dmzAlertHour: Int = 9,
   val dmzAlertMinute: Int = 0,
+  val navPillMode: NavPillMode = NavPillMode.ACTIVE_EXPANDED,
 )
 
 data class BudgetData(

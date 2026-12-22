@@ -11,8 +11,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,26 +18,18 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
@@ -58,16 +48,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
@@ -75,6 +59,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.alerts.DmzAlertContract
+import com.example.model.NavPillMode
 import com.example.model.ThemeMode
 import com.example.ui.BudgetUiState
 import com.example.ui.BudgetViewModel
@@ -84,6 +69,7 @@ import com.example.ui.dmz.DmzScreen
 import com.example.ui.dmz.RecurringWizardOverlay
 import com.example.ui.history.HistoryScreen
 import com.example.ui.home.HomeScreen
+import com.example.ui.navigation.FloatingNavPill
 import com.example.ui.onboarding.OnboardingScreen
 import com.example.ui.rollover.MonthRolloverDialog
 import com.example.ui.settings.SettingsScreen
@@ -444,8 +430,9 @@ private fun CadenceApp(
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(120)),
           ) {
-            PagerDotIndicator(
+            FloatingNavPill(
               currentPage = pagerState.currentPage,
+              mode = uiState.data.settings.navPillMode,
               onSelectPage = { target ->
                 coroutineScope.launch {
                   pagerState.animateScrollToPage(target)
@@ -502,6 +489,7 @@ private fun CadenceApp(
               onUpdateDmzAlertDayOf = viewModel::updateDmzAlertDayOf,
               onUpdateDmzAlertTime = viewModel::updateDmzAlertTime,
               onDmzAlertPermissionDenied = viewModel::notifyDmzAlertPermissionDenied,
+              onSelectNavPillMode = viewModel::updateNavPillMode,
               modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing),
@@ -527,12 +515,18 @@ private fun CadenceApp(
         }
 
         // Global SnackbarHost visible on DMZ, Home, History, and Settings above the gesture bar
+        val snackbarBottomPadding = when {
+          !showPageDots -> 10.dp
+          uiState.data.settings.navPillMode == NavPillMode.LEGACY_DOTS -> 24.dp
+          else -> 64.dp
+        }
         SnackbarHost(
           hostState = snackbarHostState,
           modifier = Modifier
             .align(Alignment.BottomCenter)
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = if (showPageDots) 24.dp else 10.dp),
+            .padding(horizontal = 16.dp)
+            .padding(bottom = snackbarBottomPadding, top = 10.dp),
         ) { data ->
           Snackbar(
             snackbarData = data,
@@ -550,70 +544,6 @@ private fun CadenceApp(
           onMakeTransferFirst = viewModel::startTransferFromRollover,
           onConfirmStartMonth = viewModel::confirmMonthRollover,
           onDismiss = viewModel::dismissRolloverDialog,
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun PagerDotIndicator(
-  currentPage: Int,
-  onSelectPage: (Int) -> Unit,
-) {
-  val cs = MaterialTheme.colorScheme
-  val tokens = CadenceTheme.tokens
-  val dmzLabel = stringResource(R.string.nav_dmz)
-  val homeLabel = stringResource(R.string.nav_home)
-  val historyLabel = stringResource(R.string.nav_history)
-
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .height(20.dp)
-      .testTag("pager_dot_indicator"),
-    horizontalArrangement = Arrangement.Center,
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    listOf(
-      Triple(MainTab.DMZ.ordinal, dmzLabel, "dmz"),
-      Triple(MainTab.HOME.ordinal, homeLabel, "home"),
-      Triple(MainTab.HISTORY.ordinal, historyLabel, "history"),
-    ).forEach { (pageIndex, label, tagSuffix) ->
-      val isSelected = currentPage == pageIndex
-      val dotWidth by animateDpAsState(
-        targetValue = if (isSelected) 18.dp else 6.dp,
-        animationSpec = tween(180),
-        label = "pager_dot_width",
-      )
-      val dotColor by animateColorAsState(
-        targetValue = if (isSelected) cs.primary else tokens.textTertiary.copy(alpha = 0.35f),
-        animationSpec = tween(180),
-        label = "pager_dot_color",
-      )
-      Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-          .width(48.dp)
-          .fillMaxHeight()
-          .semantics {
-            contentDescription = label
-            selected = isSelected
-          }
-          .clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            role = Role.Tab,
-            onClick = { onSelectPage(pageIndex) },
-          )
-          .testTag("pager_dot_$tagSuffix"),
-      ) {
-        Box(
-          modifier = Modifier
-            .width(dotWidth)
-            .height(6.dp)
-            .clip(CircleShape)
-            .background(dotColor),
         )
       }
     }

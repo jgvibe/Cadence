@@ -518,4 +518,15 @@
     <string name="dmz_alert_action_pay_log">Pay &amp; Log</string>
     <string name="dmz_alert_action_snooze_3h">Snooze 3h</string>
     <string name="dmz_alert_action_return_dmz">Return to DMZ</string>
+
+    <!-- Navigation Pill -->
+    <string name="nav_pill_dmz">DMZ</string>
+    <string name="settings_section_nav_pill">Navigation Pill</string>
+    <string name="nav_pill_preview_hint">Live preview · tap tabs to test</string>
+    <string name="nav_pill_mode_label">Display Style</string>
+    <string name="nav_pill_mode_active_expanded">Active-Expanded</string>
+    <string name="nav_pill_mode_icons_only">Icons Only</string>
+    <string name="nav_pill_mode_title_only">Title Only</string>
+    <string name="nav_pill_mode_icon_and_title">Icon + Title</string>
+    <string name="nav_pill_mode_legacy_dots">Legacy Dots</string>
 </resources>

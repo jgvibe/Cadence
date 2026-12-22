@@ -46,6 +46,7 @@ import com.example.model.DmzItem
 import com.example.model.DmzItemType
 import com.example.model.DmzSubTab
 import com.example.model.FavoriteEntry
+import com.example.model.NavPillMode
 import com.example.model.NeedsBudgetSummary
 import com.example.model.ThemeMode
 import com.example.model.Transaction
@@ -2008,6 +2009,20 @@ class BudgetViewModel(
       cornerStyle = CornerStyle.BALANCED,
       amountFontStyle = AmountFontStyle.TABULAR_MONO,
     )
+  }
+
+  fun updateNavPillMode(mode: NavPillMode) {
+    val current = _uiState.value as? BudgetUiState.Main ?: return
+    if (current.data.settings.navPillMode == mode) return
+
+    val updatedData = current.data.copy(
+      settings = current.data.settings.copy(navPillMode = mode),
+    )
+    cachedData = updatedData
+    _uiState.value = current.copy(data = updatedData)
+    viewModelScope.launch {
+      repository.save(updatedData)
+    }
   }
 
   // --- DMZ Alert Settings Actions ---

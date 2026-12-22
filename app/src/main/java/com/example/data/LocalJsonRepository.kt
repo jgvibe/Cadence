@@ -17,6 +17,7 @@ import com.example.model.DmzIntervalUnit
 import com.example.model.DmzItem
 import com.example.model.DmzItemType
 import com.example.model.FavoriteEntry
+import com.example.model.NavPillMode
 import com.example.model.StarterCategories
 import com.example.model.TallyEntry
 import com.example.model.ThemeMode
@@ -146,6 +147,7 @@ class LocalJsonRepository(
         put("dmzAlertDayOf", data.settings.dmzAlertDayOf)
         put("dmzAlertHour", data.settings.dmzAlertHour.coerceIn(0, 23))
         put("dmzAlertMinute", data.settings.dmzAlertMinute.coerceIn(0, 59))
+        put("navPillMode", data.settings.navPillMode.name)
       },
     )
     put(
@@ -313,6 +315,7 @@ class LocalJsonRepository(
       dmzAlertDayOf = settingsJson?.optBoolean("dmzAlertDayOf", true) ?: true,
       dmzAlertHour = (settingsJson?.optInt("dmzAlertHour", 9) ?: 9).coerceIn(0, 23),
       dmzAlertMinute = (settingsJson?.optInt("dmzAlertMinute", 0) ?: 0).coerceIn(0, 59),
+      navPillMode = readOptionalEnum(settingsJson, "navPillMode", NavPillMode.ACTIVE_EXPANDED),
     )
 
     val accounts = mutableListOf<Account>()
@@ -603,6 +606,7 @@ class LocalJsonRepository(
     val dmzAlertDayOf = settingsJson.optBoolean("dmzAlertDayOf", true)
     val dmzAlertHour = settingsJson.optInt("dmzAlertHour", 9).coerceIn(0, 23)
     val dmzAlertMinute = settingsJson.optInt("dmzAlertMinute", 0).coerceIn(0, 59)
+    val navPillMode = readOptionalEnum(settingsJson, "navPillMode", NavPillMode.ACTIVE_EXPANDED)
 
     val accountsArray = root.optJSONArray("accounts")
       ?: return BackupValidationResult.Invalid("Missing accounts list.")
@@ -1015,6 +1019,7 @@ class LocalJsonRepository(
           dmzAlertDayOf = dmzAlertDayOf,
           dmzAlertHour = dmzAlertHour,
           dmzAlertMinute = dmzAlertMinute,
+          navPillMode = navPillMode,
         ),
         favorites = favorites.sortedBy { it.sortOrder },
         dmzItems = dmzItems,

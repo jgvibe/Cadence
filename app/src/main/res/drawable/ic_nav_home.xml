@@ -1,0 +1,34 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Pitched roof with softly rounded apex (matches Wizard hat DNA) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M3.4,10.8L11.4,3.8C11.75,3.5 12.25,3.5 12.6,3.8L20.6,10.8"
+        android:strokeWidth="1.7"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- House walls with rounded base corners -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M5.6,9.2V18.8C5.6,19.8 6.4,20.6 7.4,20.6H16.6C17.6,20.6 18.4,19.8 18.4,18.8V9.2"
+        android:strokeWidth="1.7"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Arched doorway fine accent -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M9.8,20.6V15.4C9.8,14.2 10.8,13.4 12.0,13.4C13.2,13.4 14.2,14.2 14.2,15.4V20.6"
+        android:strokeWidth="1.4"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Small focal gable accent dot -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12.0,9.2m-0.85,0a0.85,0.85 0,1 1,1.7 0a0.85,0.85 0,1 1,-1.7 0" />
+</vector>

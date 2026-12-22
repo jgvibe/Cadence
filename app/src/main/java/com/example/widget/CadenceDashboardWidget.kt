@@ -247,7 +247,7 @@ private fun Standard4x2Content(
   Column(
     modifier = GlanceModifier
       .fillMaxSize()
-      .padding(horizontal = 12.dp, vertical = 10.dp),
+      .padding(horizontal = 12.dp, vertical = if (showRecentRows) 10.dp else 8.dp),
   ) {
     // 1. TOP HEADER ROW: Title + Wants status badge
     Row(
@@ -311,7 +311,7 @@ private fun Standard4x2Content(
     Column(
       modifier = GlanceModifier
         .fillMaxWidth()
-        .padding(top = 4.dp)
+        .padding(top = if (showRecentRows) 4.dp else 2.dp)
         .clickable(
           actionStartActivity(
             WidgetLaunchContract.createLaunchIntent(context, WidgetLaunchAction.OpenHome),
@@ -377,36 +377,51 @@ private fun Standard4x2Content(
           }
         }
 
-        // Needs & Wants compact balances + optional Next-Due / BNPL micro-badge (hidden when none pending)
+        // Locked 2-account Needs/Wants stacked micro-stats + optional Next-Due / BNPL micro-badge
+        val needsAmount = if (model.hasNeedsAccount) {
+          extractSubtotalAmount(model.compactNeedsText, prefix = "Needs ")
+        } else {
+          ""
+        }
+        val wantsAmount = if (model.hasWantsAccount) {
+          extractSubtotalAmount(model.compactWantsText, prefix = "Wants ")
+        } else {
+          ""
+        }
+
         Row(
           modifier = GlanceModifier
             .fillMaxWidth()
-            .padding(top = 5.dp),
+            .padding(top = if (showRecentRows) 5.dp else 4.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          val balanceParts = buildList {
-            if (model.compactNeedsText.isNotEmpty()) add(model.compactNeedsText)
-            if (model.compactWantsText.isNotEmpty()) add(model.compactWantsText)
-          }.joinToString(" · ")
-
-          if (balanceParts.isNotEmpty()) {
-            Text(
-              text = balanceParts,
-              style = TextStyle(
-                color = palette.textSecondary,
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
-              ),
-              maxLines = 1,
-              modifier = GlanceModifier.defaultWeight(),
-            )
-          } else {
-            Spacer(modifier = GlanceModifier.defaultWeight())
+          Row(
+            modifier = GlanceModifier.defaultWeight(),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            if (needsAmount.isNotEmpty()) {
+              SubtotalMicroStatColumn(
+                label = context.getString(R.string.widget_subtotal_needs_label),
+                amountText = needsAmount,
+                palette = palette,
+              )
+            }
+            if (needsAmount.isNotEmpty() && wantsAmount.isNotEmpty()) {
+              Spacer(modifier = GlanceModifier.width(18.dp))
+            }
+            if (wantsAmount.isNotEmpty()) {
+              SubtotalMicroStatColumn(
+                label = context.getString(R.string.widget_subtotal_wants_label),
+                amountText = wantsAmount,
+                palette = palette,
+                modifier = GlanceModifier.defaultWeight(),
+              )
+            }
           }
 
           val badge = model.nextDueBadge
           if (badge != null) {
-            Spacer(modifier = GlanceModifier.width(6.dp))
+            Spacer(modifier = GlanceModifier.width(8.dp))
             NextDueMicroBadge(
               badge = badge,
               palette = palette,
@@ -813,5 +828,42 @@ private fun pacingSubtextColor(
     WantsBudgetStatus.RED -> palette.statusRedText
   }
 }
+
+@Composable
+private fun SubtotalMicroStatColumn(
+  label: String,
+  amountText: String,
+  palette: WidgetPalette,
+  modifier: GlanceModifier = GlanceModifier,
+) {
+  Column(
+    modifier = modifier,
+    horizontalAlignment = Alignment.Start,
+  ) {
+    Text(
+      text = label,
+      style = TextStyle(
+        color = palette.textTertiary,
+        fontSize = 9.sp,
+        fontWeight = FontWeight.Bold,
+        fontFamily = FontFamily.SansSerif,
+      ),
+      maxLines = 1,
+    )
+    Text(
+      text = amountText,
+      style = TextStyle(
+        color = palette.textPrimary,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        fontFamily = FontFamily.SansSerif,
+      ),
+      maxLines = 1,
+    )
+  }
+}
+
+private fun extractSubtotalAmount(compactText: String, prefix: String): String =
+  compactText.removePrefix(prefix).trim()
 
 private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)

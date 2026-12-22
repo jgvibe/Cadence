@@ -364,6 +364,8 @@
     <string name="widget_status_on_track">ON TRACK</string>
     <string name="widget_status_over_pace">OVER PACE</string>
     <string name="widget_status_keep_dipped">KEEP DIPPED</string>
+    <string name="widget_subtotal_needs_label">NEEDS</string>
+    <string name="widget_subtotal_wants_label">WANTS</string>
     <string name="widget_recent_activity_header">RECENT ACTIVITY</string>
     <string name="widget_recent_empty">No recent entries yet</string>
     <string name="widget_action_add_needs">+ Needs</string>

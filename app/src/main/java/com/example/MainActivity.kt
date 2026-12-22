@@ -361,14 +361,12 @@ private fun CadenceApp(
               MainTab.DMZ -> DmzScreen(
                 state = uiState,
                 onPayAndLog = viewModel::payAndLogDmzItem,
-                onPushBack = viewModel::pushBackDmzItem,
                 onSaveEdit = viewModel::updateDmzItem,
                 onDelete = viewModel::deleteDmzItem,
                 onSelectSubTab = viewModel::selectDmzSubTab,
                 onAddTally = viewModel::addTallyEntry,
                 onUndoTally = viewModel::undoLastTallyEntry,
                 onOpenRecurringWizard = viewModel::openRecurringWizard,
-                onRefreshDmz = viewModel::refreshDmz,
                 onSheetOpenChange = { dmzSheetOpen = it },
                 modifier = Modifier.fillMaxSize(),
               )

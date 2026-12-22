@@ -23,11 +23,31 @@ data class DerivedBnplInstallments(
   val scheduleCents: List<Long>,
 )
 
+data class DmzMonthlyBnplBreakdown(
+  val yearMonth: YearMonth,
+  val totalCents: Long,
+  val installmentCount: Int,
+)
+
+data class DmzBnplHorizonSummary(
+  val totalRemainingCents: Long,
+  val activePlanCount: Int,
+  val clearedYearMonth: YearMonth?,
+  val monthlyBreakdown: List<DmzMonthlyBnplBreakdown>,
+)
+
+data class DmzItemScheduleProjection(
+  val entries: List<DmzSchedulePreviewEntry>,
+  val totalRemainingEntries: Int?,
+  val payoffDate: LocalDate?,
+)
+
 data class DmzRecomputeResult(
   val items: List<DmzItem>,
   val sortedItems: List<DmzItem>,
   val dueThisMonthCents: Long,
   val totalBnplRemainingCents: Long,
+  val bnplHorizon: DmzBnplHorizonSummary,
   val hasDueOrOverdue: Boolean,
   val didMutateItems: Boolean,
 )
@@ -357,50 +377,87 @@ object DmzEngine {
   }
 
   /**
-   * Returns the exact per-installment cent amounts for payments 1..[paymentCount],
-   * placing any uneven-split remainder on the final installment.
+   * Returns the exact per-installment cent amounts for payments 1..[paymentCount]:
+   * - When [customRegularPaymentCents] is null/non-positive: even split with remainder on final payment.
+   * - When [customRegularPaymentCents] is positive: (N - 1) payments at custom regular amount plus the
+   *   final payment absorbing the exact remainder, safely clamping if remaining balance <= regular payment,
+   *   1 payment remains, or regular payments exhaust the balance earlier.
    */
-  fun buildBnplInstallmentSchedule(fullTotalCents: Long, paymentCount: Int): List<Long> {
+  fun buildBnplInstallmentSchedule(
+    fullTotalCents: Long,
+    paymentCount: Int,
+    customRegularPaymentCents: Long? = null,
+  ): List<Long> {
     val safeCount = paymentCount.coerceAtLeast(1)
-    val split = splitBnplAmount(fullTotalCents, safeCount)
-    return List(safeCount) { index ->
-      if (index == safeCount - 1) split.finalAmountCents else split.baseAmountCents
+    val safeTotal = fullTotalCents.coerceAtLeast(0L)
+    if (safeTotal == 0L) return List(safeCount) { 0L }
+    if (safeCount == 1) return listOf(safeTotal)
+
+    val custom = customRegularPaymentCents?.takeIf { it > 0L }
+    if (custom == null) {
+      val split = splitBnplAmount(safeTotal, safeCount)
+      return List(safeCount) { index ->
+        if (index == safeCount - 1) split.finalAmountCents else split.baseAmountCents
+      }
     }
+
+    if (safeTotal <= custom) {
+      return listOf(safeTotal)
+    }
+
+    val entries = ArrayList<Long>(safeCount)
+    var remaining = safeTotal
+    for (i in 1..safeCount) {
+      if (remaining <= 0L) break
+      val amount = if (i == safeCount) {
+        remaining
+      } else {
+        minOf(custom, remaining)
+      }
+      entries.add(amount)
+      remaining -= amount
+    }
+    return entries
   }
 
   /**
-   * Derives Base Amount and Current Due strictly from [remainingTotalCents] and [remainingCount]
-   * with deterministic penny-remainder handling so all remaining installments sum exactly to
+   * Derives Base Amount and Current Due strictly from [remainingTotalCents], [remainingCount],
+   * and optional [customRegularPaymentCents] so all remaining installments sum exactly to
    * [remainingTotalCents].
    */
   fun deriveBnplInstallments(
     remainingTotalCents: Long,
     remainingCount: Int,
     stackedCount: Int = 1,
+    customRegularPaymentCents: Long? = null,
   ): DerivedBnplInstallments {
     val safeCount = remainingCount.coerceAtLeast(1)
     val safeTotal = remainingTotalCents.coerceAtLeast(0L)
-    val safeStacked = stackedCount.coerceIn(1, safeCount)
-    val split = splitBnplAmount(safeTotal, safeCount)
-    val schedule = buildBnplInstallmentSchedule(safeTotal, safeCount)
-    val currentDue = when {
-      safeCount == 1 -> split.finalAmountCents
-      safeStacked >= safeCount -> safeTotal
-      else -> (split.baseAmountCents * safeStacked.toLong()).coerceAtMost(safeTotal)
+    val custom = customRegularPaymentCents?.takeIf { it > 0L }
+    val schedule = buildBnplInstallmentSchedule(safeTotal, safeCount, custom)
+    val effectiveCount = schedule.size.coerceAtLeast(1)
+    val safeStacked = stackedCount.coerceIn(1, effectiveCount)
+    val baseAmount = if (custom != null) {
+      if (effectiveCount == 1) safeTotal else minOf(custom, safeTotal)
+    } else {
+      splitBnplAmount(safeTotal, safeCount).baseAmountCents
     }
+    val finalAmount = schedule.lastOrNull() ?: safeTotal
+    val currentDue = schedule.take(safeStacked).sum().coerceAtMost(safeTotal)
     return DerivedBnplInstallments(
-      baseAmountCents = split.baseAmountCents,
+      baseAmountCents = baseAmount,
       currentDueAmountCents = currentDue,
-      finalAmountCents = split.finalAmountCents,
-      remainderCents = split.remainderCents,
+      finalAmountCents = finalAmount,
+      remainderCents = finalAmount - baseAmount,
       effectiveStackedCount = safeStacked,
       scheduleCents = schedule,
     )
   }
 
   /**
-   * Builds an updated BNPL item from edit-sheet inputs, treating [remainingTotalCents] and
-   * [remainingCount] as the sole source of truth for Base Amount and Current Due.
+   * Builds an updated BNPL item from edit-sheet inputs, treating [remainingTotalCents],
+   * [remainingCount], and optional [customRegularPaymentCents] as the source of truth
+   * for Base Amount and Current Due.
    */
   fun applyBnplEdit(
     original: DmzItem,
@@ -414,14 +471,18 @@ object DmzEngine {
     remainingCount: Int,
     remainingTotalCents: Long,
     hasInterest: Boolean,
+    customRegularPaymentCents: Long? = original.customRegularPaymentCents,
   ): DmzItem {
     val safeCount = remainingCount.coerceAtLeast(1)
     val safeTotal = remainingTotalCents.coerceAtLeast(1L)
+    val normalizedCustom = customRegularPaymentCents?.takeIf { it > 0L }
     val derived = deriveBnplInstallments(
       remainingTotalCents = safeTotal,
       remainingCount = safeCount,
       stackedCount = original.stackedCount,
+      customRegularPaymentCents = normalizedCustom,
     )
+    val effectiveRemainingCount = derived.scheduleCents.size.coerceAtLeast(1)
     val dateChanged = nextDueDate != original.nextDueDate
     return original.copy(
       type = DmzItemType.BNPL,
@@ -436,26 +497,33 @@ object DmzEngine {
       baseAmountCents = derived.baseAmountCents.coerceAtLeast(1L),
       currentDueAmountCents = derived.currentDueAmountCents.coerceAtLeast(1L),
       stackedCount = derived.effectiveStackedCount,
-      remainingCount = safeCount,
+      remainingCount = effectiveRemainingCount,
       remainingTotalCents = safeTotal,
       hasInterest = hasInterest,
+      customRegularPaymentCents = normalizedCustom,
     )
   }
 
   /**
    * Reconciles a persisted DMZ item's derived installment fields against its source-of-truth
-   * remaining total and remaining count while preserving valid mid-cycle partial/overpayment
-   * reductions. Returns the same instance when no values need repair.
+   * remaining total, remaining count, and optional custom regular payment while preserving
+   * valid mid-cycle partial/overpayment reductions. Returns the same instance when no values
+   * need repair.
    */
   fun reconcileDerivedItem(item: DmzItem): DmzItem {
     if (item.type != DmzItemType.BNPL) {
       val safeStacked = item.stackedCount.coerceAtLeast(1)
-      return if (safeStacked != item.stackedCount) item.copy(stackedCount = safeStacked) else item
+      return if (safeStacked != item.stackedCount || item.customRegularPaymentCents != null) {
+        item.copy(stackedCount = safeStacked, customRegularPaymentCents = null)
+      } else {
+        item
+      }
     }
 
     val remCount = (item.remainingCount ?: 1).coerceAtLeast(1)
     val safeStacked = item.stackedCount.coerceIn(1, remCount)
     val remTotal = (item.remainingTotalCents ?: item.currentDueAmountCents).coerceAtLeast(1L)
+    val normalizedCustom = item.customRegularPaymentCents?.takeIf { it > 0L }
 
     val futureCount = remCount - safeStacked
     val isValidMidCycleAdjustment =
@@ -464,21 +532,27 @@ object DmzEngine {
         item.currentDueAmountCents in 1L until (item.baseAmountCents * safeStacked.toLong()).coerceAtMost(remTotal) &&
         run {
           val futureTotal = remTotal - item.currentDueAmountCents
-          val expectedFutureBaseSum = item.baseAmountCents * futureCount.toLong()
-          val remainder = futureTotal - expectedFutureBaseSum
-          remainder in 0L until remCount.toLong()
+          if (normalizedCustom != null) {
+            item.baseAmountCents == minOf(normalizedCustom, remTotal) && futureTotal > 0L
+          } else {
+            val expectedFutureBaseSum = item.baseAmountCents * futureCount.toLong()
+            val remainder = futureTotal - expectedFutureBaseSum
+            remainder in 0L until remCount.toLong()
+          }
         }
 
     if (isValidMidCycleAdjustment) {
       return if (
         item.remainingCount != remCount ||
         item.remainingTotalCents != remTotal ||
-        item.stackedCount != safeStacked
+        item.stackedCount != safeStacked ||
+        item.customRegularPaymentCents != normalizedCustom
       ) {
         item.copy(
           remainingCount = remCount,
           remainingTotalCents = remTotal,
           stackedCount = safeStacked,
+          customRegularPaymentCents = normalizedCustom,
         )
       } else {
         item
@@ -489,7 +563,9 @@ object DmzEngine {
       remainingTotalCents = remTotal,
       remainingCount = remCount,
       stackedCount = safeStacked,
+      customRegularPaymentCents = normalizedCustom,
     )
+    val resolvedCount = derived.scheduleCents.size.coerceAtLeast(1)
     val resolvedBase = derived.baseAmountCents.coerceAtLeast(1L)
     val resolvedCurrentDue = derived.currentDueAmountCents.coerceAtLeast(1L)
 
@@ -497,8 +573,9 @@ object DmzEngine {
       item.baseAmountCents == resolvedBase &&
       item.currentDueAmountCents == resolvedCurrentDue &&
       item.stackedCount == derived.effectiveStackedCount &&
-      item.remainingCount == remCount &&
-      item.remainingTotalCents == remTotal
+      item.remainingCount == resolvedCount &&
+      item.remainingTotalCents == remTotal &&
+      item.customRegularPaymentCents == normalizedCustom
     ) {
       item
     } else {
@@ -506,8 +583,9 @@ object DmzEngine {
         baseAmountCents = resolvedBase,
         currentDueAmountCents = resolvedCurrentDue,
         stackedCount = derived.effectiveStackedCount,
-        remainingCount = remCount,
+        remainingCount = resolvedCount,
         remainingTotalCents = remTotal,
+        customRegularPaymentCents = normalizedCustom,
       )
     }
   }
@@ -527,11 +605,13 @@ object DmzEngine {
       }
       updated
     }
+    val horizon = calculateBnplHorizonSummary(reconciled)
     return DmzRecomputeResult(
       items = reconciled,
       sortedItems = sortItems(reconciled, today),
       dueThisMonthCents = calculateDueThisMonthCents(reconciled, today),
-      totalBnplRemainingCents = calculateTotalBnplRemainingCents(reconciled),
+      totalBnplRemainingCents = horizon.totalRemainingCents,
+      bnplHorizon = horizon,
       hasDueOrOverdue = hasDueTodayOrOverdue(reconciled, today),
       didMutateItems = mutated,
     )
@@ -785,6 +865,128 @@ object DmzEngine {
       .filter { it.type == DmzItemType.BNPL }
       .sumOf { (it.remainingTotalCents ?: it.currentDueAmountCents).coerceAtLeast(0L) }
 
+  /**
+   * Projects all remaining installments for an existing BNPL item, honoring its current due
+   * amount (including rolled/stacked or mid-cycle partial adjustments), optional custom regular
+   * payment override, and exact final-payment remainder so the projected sum always equals
+   * `remainingTotalCents`.
+   */
+  fun projectBnplFullSchedule(item: DmzItem): List<DmzSchedulePreviewEntry> {
+    if (item.type != DmzItemType.BNPL) return emptyList()
+    val remTotal = (item.remainingTotalCents ?: item.currentDueAmountCents).coerceAtLeast(0L)
+    if (remTotal <= 0L) return emptyList()
+
+    val remCount = (item.remainingCount ?: 1).coerceAtLeast(1)
+    val safeStacked = item.stackedCount.coerceIn(1, remCount)
+    val safeInterval = item.intervalCount.coerceAtLeast(1)
+    val firstAmount = minOf(item.currentDueAmountCents.coerceAtLeast(1L), remTotal)
+
+    val entries = ArrayList<DmzSchedulePreviewEntry>(minOf(remCount, MAX_PROJECTION_STEPS))
+    entries.add(DmzSchedulePreviewEntry(index = 1, date = item.nextDueDate, amountCents = firstAmount))
+
+    val remainingAfterFirst = remTotal - firstAmount
+    if (remainingAfterFirst <= 0L) {
+      return entries
+    }
+
+    val futureCount = (remCount - safeStacked).coerceAtLeast(1).coerceAtMost(MAX_PROJECTION_STEPS - 1)
+    val futureRegular = item.customRegularPaymentCents?.takeIf { it > 0L }
+      ?: item.baseAmountCents.takeIf { it > 0L }
+    val futureAmounts = buildBnplInstallmentSchedule(
+      fullTotalCents = remainingAfterFirst,
+      paymentCount = futureCount,
+      customRegularPaymentCents = futureRegular,
+    )
+    var cursor = item.nextDueDate
+    futureAmounts.forEachIndexed { idx, amt ->
+      cursor = advanceDate(item.anchorDate, cursor, safeInterval, item.intervalUnit, steps = 1)
+      entries.add(DmzSchedulePreviewEntry(index = idx + 2, date = cursor, amountCents = amt))
+    }
+    return entries
+  }
+
+  /**
+   * Projects upcoming schedule entries for an existing DMZ card (capped at [maxEntries], max 12):
+   * - BNPL: remaining installments reflecting custom split / remainder math, plus true final payoffDate.
+   * - BILL: next projected dates/amounts (first includes any rolled/stacked due), with null payoffDate.
+   */
+  fun projectItemSchedule(
+    item: DmzItem,
+    maxEntries: Int = 12,
+  ): DmzItemScheduleProjection {
+    val cap = maxEntries.coerceIn(1, 12)
+    val safeInterval = item.intervalCount.coerceAtLeast(1)
+    return when (item.type) {
+      DmzItemType.BILL -> {
+        val entries = buildList(cap) {
+          var cursor = item.nextDueDate
+          for (i in 1..cap) {
+            val amt = if (i == 1) item.currentDueAmountCents.coerceAtLeast(0L) else item.baseAmountCents.coerceAtLeast(0L)
+            add(DmzSchedulePreviewEntry(index = i, date = cursor, amountCents = amt))
+            if (i < cap) {
+              cursor = advanceDate(item.anchorDate, cursor, safeInterval, item.intervalUnit, steps = 1)
+            }
+          }
+        }
+        DmzItemScheduleProjection(entries = entries, totalRemainingEntries = null, payoffDate = null)
+      }
+
+      DmzItemType.BNPL -> {
+        val full = projectBnplFullSchedule(item)
+        DmzItemScheduleProjection(
+          entries = full.take(cap),
+          totalRemainingEntries = full.size,
+          payoffDate = full.lastOrNull()?.date,
+        )
+      }
+    }
+  }
+
+  /**
+   * Aggregates all active BNPL plans into a month-by-month breakdown and payoff horizon.
+   * The sum of [DmzBnplHorizonSummary.monthlyBreakdown] always matches [calculateTotalBnplRemainingCents].
+   */
+  fun calculateBnplHorizonSummary(items: List<DmzItem>): DmzBnplHorizonSummary {
+    val activeBnpl = items.filter {
+      it.type == DmzItemType.BNPL && (it.remainingTotalCents ?: it.currentDueAmountCents) > 0L
+    }
+    if (activeBnpl.isEmpty()) {
+      return DmzBnplHorizonSummary(
+        totalRemainingCents = 0L,
+        activePlanCount = 0,
+        clearedYearMonth = null,
+        monthlyBreakdown = emptyList(),
+      )
+    }
+
+    val totalsByMonth = sortedMapOf<YearMonth, Pair<Long, Int>>()
+    for (item in activeBnpl) {
+      for (entry in projectBnplFullSchedule(item)) {
+        val ym = YearMonth.from(entry.date)
+        val existing = totalsByMonth[ym]
+        if (existing == null) {
+          totalsByMonth[ym] = entry.amountCents to 1
+        } else {
+          totalsByMonth[ym] = (existing.first + entry.amountCents) to (existing.second + 1)
+        }
+      }
+    }
+
+    val breakdown = totalsByMonth.entries.map { (ym, pair) ->
+      DmzMonthlyBnplBreakdown(
+        yearMonth = ym,
+        totalCents = pair.first,
+        installmentCount = pair.second,
+      )
+    }
+    return DmzBnplHorizonSummary(
+      totalRemainingCents = breakdown.sumOf { it.totalCents },
+      activePlanCount = activeBnpl.size,
+      clearedYearMonth = breakdown.lastOrNull()?.yearMonth,
+      monthlyBreakdown = breakdown,
+    )
+  }
+
   fun countDueTodayOrOverdue(
     items: List<DmzItem>,
     today: LocalDate = LocalDate.now(),
@@ -928,11 +1130,15 @@ object DmzEngine {
       )
     }
 
-    val newCurrentDue = if (newRemainingCount == 1) {
+    val rawNextDue = if (newRemainingCount == 1) {
       newRemainingTotal
     } else {
       (safeBase - excess).coerceIn(1L, newRemainingTotal)
     }
+    if (newRemainingCount > 1 && rawNextDue >= newRemainingTotal) {
+      newRemainingCount = 1
+    }
+    val newCurrentDue = if (newRemainingCount == 1) newRemainingTotal else rawNextDue
 
     return DmzPaymentResult.Updated(
       updatedItem = item.copy(
@@ -1014,6 +1220,15 @@ object DmzEngine {
         }
         "Every $n $unitLabel"
       }
+    }
+  }
+
+  fun formatOngoingCadenceLabel(intervalCount: Int, intervalUnit: DmzIntervalUnit): String {
+    val n = intervalCount.coerceAtLeast(1)
+    return if (n == 1 && intervalUnit == DmzIntervalUnit.DAYS) {
+      "daily"
+    } else {
+      formatCadenceLabel(n, intervalUnit).lowercase(Locale.ROOT)
     }
   }
 

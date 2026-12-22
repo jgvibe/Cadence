@@ -29,6 +29,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -49,7 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -74,6 +77,7 @@ import com.example.ui.home.CategoryPickerSheet
 import com.example.ui.home.EntryDatePickerDialog
 import com.example.ui.theme.CadenceTheme
 import com.example.util.CurrencyFormatter
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -317,27 +321,31 @@ fun DmzEditItemSheet(
     )
   }
   var hasInterest by remember(item.id) { mutableStateOf(item.hasInterest) }
+  var customRegularPaymentCents by remember(item.id) { mutableStateOf(item.customRegularPaymentCents) }
 
   var showDatePicker by remember { mutableStateOf(false) }
   var showAccountSheet by remember { mutableStateOf(false) }
   var showCategorySheet by remember { mutableStateOf(false) }
+  var showCustomSplitDialog by remember { mutableStateOf(false) }
 
   val parsedBillAmount = CurrencyFormatter.parseCadToCents(billAmountInput) ?: 0L
   val parsedInterval = intervalCountInput.toIntOrNull() ?: 0
   val parsedRemCount = remainingCountInput.toIntOrNull() ?: 0
   val parsedRemTotal = CurrencyFormatter.parseCadToCents(remainingTotalInput) ?: 0L
-  val derivedBnpl = remember(parsedRemTotal, parsedRemCount, item.stackedCount) {
+  val derivedBnpl = remember(parsedRemTotal, parsedRemCount, item.stackedCount, customRegularPaymentCents) {
     if (parsedRemCount >= 1 && parsedRemTotal > 0L) {
       DmzEngine.deriveBnplInstallments(
         remainingTotalCents = parsedRemTotal,
         remainingCount = parsedRemCount,
         stackedCount = item.stackedCount,
+        customRegularPaymentCents = customRegularPaymentCents,
       )
     } else {
       null
     }
   }
   val isTotalTooSmallForCount = type == DmzItemType.BNPL &&
+    customRegularPaymentCents == null &&
     parsedRemCount >= 1 &&
     parsedRemTotal > 0L &&
     parsedRemTotal < parsedRemCount.toLong()
@@ -379,12 +387,47 @@ fun DmzEditItemSheet(
         .padding(horizontal = 20.dp)
         .padding(top = 6.dp, bottom = 14.dp),
     ) {
-      Text(
-        text = stringResource(R.string.dmz_edit_sheet_title),
-        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-        color = cs.onSurface,
-        modifier = Modifier.padding(bottom = 10.dp),
-      )
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(bottom = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = stringResource(R.string.dmz_edit_sheet_title),
+          style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+          color = cs.onSurface,
+        )
+        if (type == DmzItemType.BNPL) {
+          val hasCustomSplit = customRegularPaymentCents != null
+          val canOpenSplit = parsedRemCount >= 1 && parsedRemTotal > 0L
+          IconButton(
+            onClick = { showCustomSplitDialog = true },
+            enabled = canOpenSplit,
+            modifier = Modifier.testTag("dmz_edit_custom_split_button"),
+          ) {
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier
+                .size(34.dp)
+                .clip(tokens.smallShape)
+                .background(if (hasCustomSplit) cs.primaryContainer else Color.Transparent),
+            ) {
+              Icon(
+                painter = painterResource(R.drawable.ic_custom_split),
+                contentDescription = stringResource(R.string.cd_dmz_custom_split),
+                tint = when {
+                  !canOpenSplit -> tokens.textTertiary
+                  hasCustomSplit -> cs.primary
+                  else -> tokens.textSecondary
+                },
+                modifier = Modifier.size(20.dp),
+              )
+            }
+          }
+        }
+      }
 
       Column(
         modifier = Modifier
@@ -413,8 +456,11 @@ fun DmzEditItemSheet(
                   if (previous != t) {
                     type = t
                     provider = DmzWizardRules.onUserModeSwitchRawProvider(previous, t, provider)
-                    if (t == DmzItemType.BILL && derivedBnpl != null && derivedBnpl.baseAmountCents > 0L) {
-                      billAmountInput = CurrencyFormatter.formatEditable(derivedBnpl.baseAmountCents)
+                    if (t == DmzItemType.BILL) {
+                      customRegularPaymentCents = null
+                      if (derivedBnpl != null && derivedBnpl.baseAmountCents > 0L) {
+                        billAmountInput = CurrencyFormatter.formatEditable(derivedBnpl.baseAmountCents)
+                      }
                     } else if (t == DmzItemType.BNPL && parsedBillAmount > 0L && item.type == DmzItemType.BILL) {
                       remainingTotalInput = CurrencyFormatter.formatEditable(parsedBillAmount)
                     }
@@ -496,6 +542,16 @@ fun DmzEditItemSheet(
               text = stringResource(R.string.dmz_edit_total_too_small_error),
               style = MaterialTheme.typography.bodySmall,
               color = tokens.statusRed,
+            )
+          } else if (customRegularPaymentCents != null && derivedBnpl != null) {
+            val splitSummary = formatCustomSplitSummary(derivedBnpl.scheduleCents)
+            Text(
+              text = "${stringResource(R.string.dmz_custom_split_active_badge)} · $splitSummary",
+              style = MaterialTheme.typography.labelSmall.copy(
+                color = cs.primary,
+                fontWeight = FontWeight.SemiBold,
+              ),
+              modifier = Modifier.testTag("dmz_edit_custom_split_summary"),
             )
           }
         } else {
@@ -756,6 +812,7 @@ fun DmzEditItemSheet(
                 remainingCount = parsedRemCount,
                 remainingTotalCents = parsedRemTotal,
                 hasInterest = hasInterest,
+                customRegularPaymentCents = customRegularPaymentCents,
               )
             } else {
               val dateChanged = nextDueDate != item.nextDueDate
@@ -775,6 +832,7 @@ fun DmzEditItemSheet(
                 remainingCount = null,
                 remainingTotalCents = null,
                 hasInterest = false,
+                customRegularPaymentCents = null,
               )
             }
             onSave(updated)
@@ -829,6 +887,272 @@ fun DmzEditItemSheet(
       onSelect = { categoryId = it },
       onDismiss = { showCategorySheet = false },
     )
+  }
+
+  if (showCustomSplitDialog && type == DmzItemType.BNPL && parsedRemCount >= 1 && parsedRemTotal > 0L) {
+    DmzCustomSplitDialog(
+      remainingTotalCents = parsedRemTotal,
+      remainingCount = parsedRemCount,
+      nextDueDate = nextDueDate,
+      anchorDate = if (nextDueDate != item.nextDueDate) nextDueDate else item.anchorDate,
+      intervalCount = parsedInterval.coerceAtLeast(1),
+      intervalUnit = intervalUnit,
+      initialCustomRegularCents = customRegularPaymentCents,
+      onApply = { newCustom ->
+        customRegularPaymentCents = newCustom
+        showCustomSplitDialog = false
+      },
+      onDismiss = { showCustomSplitDialog = false },
+    )
+  }
+}
+
+@Composable
+private fun DmzCustomSplitDialog(
+  remainingTotalCents: Long,
+  remainingCount: Int,
+  nextDueDate: LocalDate,
+  anchorDate: LocalDate,
+  intervalCount: Int,
+  intervalUnit: DmzIntervalUnit,
+  initialCustomRegularCents: Long?,
+  onApply: (Long?) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val cs = MaterialTheme.colorScheme
+  val tokens = CadenceTheme.tokens
+
+  var regularInput by remember(initialCustomRegularCents) {
+    mutableStateOf(initialCustomRegularCents?.let { CurrencyFormatter.formatEditable(it) }.orEmpty())
+  }
+  val evenSplit = remember(remainingTotalCents, remainingCount) {
+    DmzEngine.splitBnplAmount(remainingTotalCents, remainingCount)
+  }
+  val trimmedInput = regularInput.trim()
+  val parsedCustomCents = remember(trimmedInput) {
+    if (trimmedInput.isEmpty()) null else CurrencyFormatter.parseCadToCents(trimmedInput)
+  }
+  val isInputSyntaxValid = trimmedInput.isEmpty() || (parsedCustomCents != null && parsedCustomCents > 0L)
+  val effectiveCustomCents = if (isInputSyntaxValid) parsedCustomCents else null
+
+  val scheduleCents = remember(remainingTotalCents, remainingCount, effectiveCustomCents) {
+    DmzEngine.buildBnplInstallmentSchedule(
+      fullTotalCents = remainingTotalCents,
+      paymentCount = remainingCount,
+      customRegularPaymentCents = effectiveCustomCents,
+    )
+  }
+  val datedSchedule = remember(scheduleCents, nextDueDate, anchorDate, intervalCount, intervalUnit) {
+    var cursor = nextDueDate
+    scheduleCents.mapIndexed { idx, amt ->
+      val date = cursor
+      if (idx < scheduleCents.lastIndex) {
+        cursor = DmzEngine.advanceDate(anchorDate, cursor, intervalCount, intervalUnit, steps = 1)
+      }
+      Triple(idx + 1, date, amt)
+    }
+  }
+  val isClamped = effectiveCustomCents != null && scheduleCents.size < remainingCount
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = cs.surface,
+    title = {
+      Text(
+        text = stringResource(R.string.dmz_custom_split_title),
+        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+        color = cs.onSurface,
+      )
+    },
+    text = {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("dmz_custom_split_dialog"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        OutlinedTextField(
+          value = regularInput,
+          onValueChange = { raw -> regularInput = raw.filter { it.isDigit() || it == '.' } },
+          label = { Text(stringResource(R.string.dmz_custom_split_regular_label)) },
+          placeholder = {
+            Text(
+              text = stringResource(
+                R.string.dmz_custom_split_even_hint_format,
+                CurrencyFormatter.formatCad(evenSplit.baseAmountCents),
+              ),
+              color = tokens.textTertiary,
+            )
+          },
+          supportingText = {
+            Text(
+              text = stringResource(
+                R.string.dmz_custom_split_even_hint_format,
+                CurrencyFormatter.formatCad(evenSplit.baseAmountCents),
+              ),
+              color = tokens.textTertiary,
+            )
+          },
+          prefix = { Text("$", color = tokens.textSecondary) },
+          isError = !isInputSyntaxValid,
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          shape = tokens.smallShape,
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = cs.primary,
+            unfocusedBorderColor = cs.outline,
+            focusedContainerColor = cs.surfaceContainer,
+            unfocusedContainerColor = cs.surfaceContainer,
+          ),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("dmz_custom_split_input"),
+        )
+
+        // Live schedule preview
+        Surface(
+          shape = tokens.smallShape,
+          color = cs.surfaceContainer,
+          border = tokens.cardBorder(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("dmz_custom_split_preview"),
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+          ) {
+            Text(
+              text = formatCustomSplitSummary(scheduleCents),
+              style = tokens.moneyBodyStyle.copy(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = cs.primary,
+              ),
+              modifier = Modifier.testTag("dmz_custom_split_preview_summary"),
+            )
+            if (isClamped) {
+              Text(
+                text = if (scheduleCents.size == 1) {
+                  stringResource(R.string.dmz_custom_split_clamped_singular)
+                } else {
+                  stringResource(R.string.dmz_custom_split_clamped_plural, scheduleCents.size)
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = tokens.statusAmberOnBg,
+              )
+            }
+            HorizontalDivider(color = tokens.dividerColor.copy(alpha = 0.6f))
+            val shown = if (datedSchedule.size <= 5) datedSchedule else datedSchedule.take(4)
+            shown.forEach { (idx, date, amt) ->
+              val isFinal = idx == datedSchedule.size
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = "#$idx · ${date.format(sheetDateFormatter)}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = if (isFinal) cs.onSurface else tokens.textSecondary,
+                )
+                Text(
+                  text = CurrencyFormatter.formatCad(amt),
+                  style = tokens.moneyBodyStyle.copy(
+                    fontSize = 13.sp,
+                    fontWeight = if (isFinal) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isFinal) cs.primary else cs.onSurface,
+                  ),
+                )
+              }
+            }
+            if (datedSchedule.size > 5) {
+              val hiddenCount = datedSchedule.size - 5
+              if (hiddenCount > 0) {
+                Text(
+                  text = stringResource(
+                    if (hiddenCount == 1) R.string.dmz_schedule_more_payment_singular else R.string.dmz_schedule_more_payments_format,
+                    hiddenCount,
+                  ),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = tokens.textTertiary,
+                )
+              }
+              val (finalIdx, finalDate, finalAmt) = datedSchedule.last()
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = "#$finalIdx · ${finalDate.format(sheetDateFormatter)}",
+                  style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                  color = cs.onSurface,
+                )
+                Text(
+                  text = CurrencyFormatter.formatCad(finalAmt),
+                  style = tokens.moneyBodyStyle.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.primary,
+                  ),
+                )
+              }
+            }
+          }
+        }
+
+        // Reset to Even Split action
+        TextButton(
+          onClick = { onApply(null) },
+          modifier = Modifier
+            .align(Alignment.Start)
+            .testTag("dmz_custom_split_reset_button"),
+        ) {
+          Text(
+            text = stringResource(R.string.dmz_custom_split_reset),
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = cs.primary,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onApply(effectiveCustomCents) },
+        enabled = isInputSyntaxValid,
+        shape = tokens.buttonShape,
+        colors = ButtonDefaults.buttonColors(
+          containerColor = cs.primary,
+          contentColor = cs.onPrimary,
+        ),
+        modifier = Modifier.testTag("dmz_custom_split_apply_button"),
+      ) {
+        Text(
+          text = stringResource(R.string.dmz_custom_split_apply),
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text(stringResource(R.string.dialog_cancel), color = tokens.textSecondary)
+      }
+    },
+  )
+}
+
+private fun formatCustomSplitSummary(scheduleCents: List<Long>): String {
+  if (scheduleCents.isEmpty()) return ""
+  if (scheduleCents.size == 1) {
+    return "1 payment · ${CurrencyFormatter.formatCad(scheduleCents[0])}"
+  }
+  val regular = scheduleCents.first()
+  val finalAmt = scheduleCents.last()
+  return if (regular == finalAmt) {
+    "${scheduleCents.size} × ${CurrencyFormatter.formatCad(regular)}"
+  } else {
+    "${scheduleCents.size - 1} × ${CurrencyFormatter.formatCad(regular)} + final ${CurrencyFormatter.formatCad(finalAmt)}"
   }
 }
 

@@ -35,6 +35,7 @@ data class DmzItem(
   val remainingCount: Int? = null,
   val remainingTotalCents: Long? = null,
   val hasInterest: Boolean = false,
+  val customRegularPaymentCents: Long? = null,
 ) {
   val isBnpl: Boolean
     get() = type == DmzItemType.BNPL

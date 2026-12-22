@@ -978,4 +978,291 @@ class DmzEngineAndPersistenceTest {
     assertEquals(dueBeforeNoOp, afterNoOp.dmzDueThisMonthCents)
     assertEquals(totalBnplBeforeNoOp, afterNoOp.dmzTotalBnplRemainingCents)
   }
+
+  // --- 9. v1.9 Pass 2: Custom Split Override, 12-Entry Card Schedules, & BNPL Horizon Breakdown ---
+
+  @Test
+  fun customSplit_computesRegularPlusExactRemainderClampsSafelyAndPersistsBackwardCompatibly() = runTest {
+    // Standard (N - 1) x Regular + final remainder: $100 over 4 payments at $30 regular -> $30, $30, $30, $10
+    val scheduleSmallerFinal = DmzEngine.buildBnplInstallmentSchedule(
+      fullTotalCents = 10_000L,
+      paymentCount = 4,
+      customRegularPaymentCents = 3_000L,
+    )
+    assertEquals(listOf(3_000L, 3_000L, 3_000L, 1_000L), scheduleSmallerFinal)
+    assertEquals(10_000L, scheduleSmallerFinal.sum())
+
+    // Larger final remainder: $100 over 4 payments at $20 regular -> $20, $20, $20, $40
+    val scheduleLargerFinal = DmzEngine.buildBnplInstallmentSchedule(
+      fullTotalCents = 10_000L,
+      paymentCount = 4,
+      customRegularPaymentCents = 2_000L,
+    )
+    assertEquals(listOf(2_000L, 2_000L, 2_000L, 4_000L), scheduleLargerFinal)
+    assertEquals(10_000L, scheduleLargerFinal.sum())
+
+    // Safe clamp when remaining balance <= Regular Payment: $25 over 3 payments at $30 regular -> [$25]
+    val clampedSingle = DmzEngine.buildBnplInstallmentSchedule(
+      fullTotalCents = 2_500L,
+      paymentCount = 3,
+      customRegularPaymentCents = 3_000L,
+    )
+    assertEquals(listOf(2_500L), clampedSingle)
+
+    // Safe clamp when 1 payment remains: $50 over 1 payment at $20 regular -> [$50]
+    val oneRemaining = DmzEngine.buildBnplInstallmentSchedule(
+      fullTotalCents = 5_000L,
+      paymentCount = 1,
+      customRegularPaymentCents = 2_000L,
+    )
+    assertEquals(listOf(5_000L), oneRemaining)
+
+    // Safe clamp when (N - 1) * regular >= total: $100 over 4 payments at $40 regular -> [$40, $40, $20]
+    val clampedEarlyPayoff = DmzEngine.buildBnplInstallmentSchedule(
+      fullTotalCents = 10_000L,
+      paymentCount = 4,
+      customRegularPaymentCents = 4_000L,
+    )
+    assertEquals(listOf(4_000L, 4_000L, 2_000L), clampedEarlyPayoff)
+    assertEquals(10_000L, clampedEarlyPayoff.sum())
+
+    // Apply via edit -> persists customRegularPaymentCents, survives reconcile & JSON/backup round-trip
+    val baseItem = DmzEngine.planBnplCreation(
+      id = "bnpl_custom_split",
+      name = "Studio Headphones",
+      provider = "Affirm",
+      accountId = "acc_wants",
+      categoryId = "cat_wants_online_shopping",
+      fullTotalCents = 10_000L,
+      paymentCount = 4,
+      firstDueDate = LocalDate.of(2026, 4, 1),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+      hasInterest = false,
+      payFirstNow = false,
+    ).stagedItem!!
+
+    val editedCustom = DmzEngine.applyBnplEdit(
+      original = baseItem,
+      name = baseItem.name,
+      provider = baseItem.provider,
+      accountId = baseItem.accountId,
+      categoryId = baseItem.categoryId,
+      nextDueDate = baseItem.nextDueDate,
+      intervalCount = baseItem.intervalCount,
+      intervalUnit = baseItem.intervalUnit,
+      remainingCount = 4,
+      remainingTotalCents = 10_000L,
+      hasInterest = false,
+      customRegularPaymentCents = 3_000L,
+    )
+    assertEquals(3_000L, editedCustom.customRegularPaymentCents)
+    assertEquals(3_000L, editedCustom.baseAmountCents)
+    assertEquals(3_000L, editedCustom.currentDueAmountCents)
+    assertEquals(4, editedCustom.remainingCount)
+    assertEquals(editedCustom, DmzEngine.reconcileDerivedItem(editedCustom))
+
+    val tempDir = kotlin.io.path.createTempDirectory("cadence_custom_split_test").toFile()
+    try {
+      val repo = LocalJsonRepository(storageDir = tempDir)
+      val data = BudgetData(
+        accounts = listOf(Account("acc_wants", "Wants", AccountRole.WANTS, 100_000L, 100_000L, 100_000L)),
+        categories = StarterCategories.defaults(),
+        transactions = emptyList(),
+        settings = AppSettings(onboardingComplete = true, activeMonthKey = "2026-04", wantsKeepPercent = 20),
+        dmzItems = listOf(editedCustom),
+      )
+      repo.save(data)
+      val reloaded = repo.load()
+      assertEquals(editedCustom, reloaded.dmzItems.first())
+      assertEquals(3_000L, reloaded.dmzItems.first().customRegularPaymentCents)
+
+      val exported = repo.exportJsonString(data)
+      val validated = repo.parseAndValidateBackup(exported)
+      assertTrue(validated is BackupValidationResult.Valid)
+      assertEquals(3_000L, (validated as BackupValidationResult.Valid).data.dmzItems.first().customRegularPaymentCents)
+
+      // Reset to Even Split clears override cleanly
+      val resetEven = DmzEngine.applyBnplEdit(
+        original = editedCustom,
+        name = editedCustom.name,
+        provider = editedCustom.provider,
+        accountId = editedCustom.accountId,
+        categoryId = editedCustom.categoryId,
+        nextDueDate = editedCustom.nextDueDate,
+        intervalCount = editedCustom.intervalCount,
+        intervalUnit = editedCustom.intervalUnit,
+        remainingCount = 4,
+        remainingTotalCents = 10_000L,
+        hasInterest = false,
+        customRegularPaymentCents = null,
+      )
+      assertNull(resetEven.customRegularPaymentCents)
+      assertEquals(2_500L, resetEven.baseAmountCents)
+      assertEquals(2_500L, resetEven.currentDueAmountCents)
+    } finally {
+      tempDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun itemScheduleProjection_capsAt12ReflectsCustomSplitAndComputesTruePayoffAndOngoingFooter() {
+    // 18-payment monthly BNPL with custom regular payment $20 on $355 -> 17 x $20 + final $15
+    val longBnpl = DmzEngine.applyBnplEdit(
+      original = DmzEngine.planBnplCreation(
+        id = "bnpl_18",
+        name = "Laptop",
+        provider = "Affirm",
+        accountId = "acc_wants",
+        categoryId = null,
+        fullTotalCents = 35_500L,
+        paymentCount = 18,
+        firstDueDate = LocalDate.of(2026, 1, 15),
+        intervalCount = 1,
+        intervalUnit = DmzIntervalUnit.MONTHS,
+        hasInterest = false,
+        payFirstNow = false,
+      ).stagedItem!!,
+      name = "Laptop",
+      provider = "Affirm",
+      accountId = "acc_wants",
+      categoryId = null,
+      nextDueDate = LocalDate.of(2026, 1, 15),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+      remainingCount = 18,
+      remainingTotalCents = 35_500L,
+      hasInterest = false,
+      customRegularPaymentCents = 2_000L,
+    )
+
+    val bnplProjection = DmzEngine.projectItemSchedule(longBnpl, maxEntries = 12)
+    assertEquals(12, bnplProjection.entries.size)
+    assertEquals(18, bnplProjection.totalRemainingEntries)
+    // True payoff is 18th month = Jun 15, 2027 (even though preview is capped at 12)
+    assertEquals(LocalDate.of(2027, 6, 15), bnplProjection.payoffDate)
+    assertTrue(bnplProjection.entries.all { it.amountCents == 2_000L })
+
+    // Full schedule sums identically to remainingTotalCents
+    val fullSchedule = DmzEngine.projectBnplFullSchedule(longBnpl)
+    assertEquals(18, fullSchedule.size)
+    assertEquals(1_500L, fullSchedule.last().amountCents)
+    assertEquals(35_500L, fullSchedule.sumOf { it.amountCents })
+
+    // Bill projection caps at 12 entries, has null payoffDate, and honors rolled first amount
+    val bill = DmzEngine.pushBack(
+      DmzEngine.createBillItem(
+        id = "bill_rent",
+        name = "Internet",
+        provider = "Rogers",
+        accountId = "acc_needs",
+        categoryId = null,
+        perBillAmountCents = 8_500L,
+        firstDueDate = LocalDate.of(2026, 1, 31),
+        intervalCount = 1,
+        intervalUnit = DmzIntervalUnit.MONTHS,
+      ),
+    )
+    val billProjection = DmzEngine.projectItemSchedule(bill, maxEntries = 12)
+    assertEquals(12, billProjection.entries.size)
+    assertNull(billProjection.totalRemainingEntries)
+    assertNull(billProjection.payoffDate)
+    assertEquals(17_000L, billProjection.entries.first().amountCents)
+    assertEquals(8_500L, billProjection.entries[1].amountCents)
+    assertEquals(LocalDate.of(2026, 2, 28), billProjection.entries.first().date)
+    assertEquals(LocalDate.of(2026, 3, 31), billProjection.entries[1].date)
+    assertEquals("monthly", DmzEngine.formatOngoingCadenceLabel(1, DmzIntervalUnit.MONTHS))
+    assertEquals("daily", DmzEngine.formatOngoingCadenceLabel(1, DmzIntervalUnit.DAYS))
+    assertEquals("every 2 weeks", DmzEngine.formatOngoingCadenceLabel(2, DmzIntervalUnit.WEEKS))
+  }
+
+  @Test
+  fun bnplHorizonSummary_monthlyBreakdownSumsMatchTotalRemainingAcrossMultiplePlans() {
+    val billIgnored = DmzEngine.createBillItem(
+      id = "bill_1",
+      name = "Hydro",
+      provider = "Bill",
+      accountId = "acc_needs",
+      categoryId = null,
+      perBillAmountCents = 12_000L,
+      firstDueDate = LocalDate.of(2026, 4, 1),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+    )
+    // Plan A: $100 over 4 monthly payments with custom split $30, $30, $30, $10 (Apr-Jul 2026)
+    val planA = DmzEngine.applyBnplEdit(
+      original = DmzEngine.planBnplCreation(
+        id = "bnpl_a",
+        name = "Desk",
+        provider = "Affirm",
+        accountId = "acc_wants",
+        categoryId = null,
+        fullTotalCents = 10_000L,
+        paymentCount = 4,
+        firstDueDate = LocalDate.of(2026, 4, 5),
+        intervalCount = 1,
+        intervalUnit = DmzIntervalUnit.MONTHS,
+        hasInterest = false,
+        payFirstNow = false,
+      ).stagedItem!!,
+      name = "Desk",
+      provider = "Affirm",
+      accountId = "acc_wants",
+      categoryId = null,
+      nextDueDate = LocalDate.of(2026, 4, 5),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+      remainingCount = 4,
+      remainingTotalCents = 10_000L,
+      hasInterest = false,
+      customRegularPaymentCents = 3_000L,
+    )
+    // Plan B: $100.01 over 3 biweekly payments starting Apr 10 (Apr 10: $33.33, Apr 24: $33.33, May 8: $33.35)
+    val planB = DmzEngine.planBnplCreation(
+      id = "bnpl_b",
+      name = "Keyboard",
+      provider = "Klarna",
+      accountId = "acc_wants",
+      categoryId = null,
+      fullTotalCents = 10_001L,
+      paymentCount = 3,
+      firstDueDate = LocalDate.of(2026, 4, 10),
+      intervalCount = 2,
+      intervalUnit = DmzIntervalUnit.WEEKS,
+      hasInterest = false,
+      payFirstNow = false,
+    ).stagedItem!!
+
+    val items = listOf(billIgnored, planA, planB)
+    val horizon = DmzEngine.calculateBnplHorizonSummary(items)
+
+    assertEquals(2, horizon.activePlanCount)
+    assertEquals(java.time.YearMonth.of(2026, 7), horizon.clearedYearMonth)
+    assertEquals(20_001L, horizon.totalRemainingCents)
+    assertEquals(
+      DmzEngine.calculateTotalBnplRemainingCents(items),
+      horizon.monthlyBreakdown.sumOf { it.totalCents },
+    )
+
+    // Apr 2026: $30.00 (A) + $33.33 (B#1) + $33.33 (B#2) = $96.66 (3 pmts)
+    val apr = horizon.monthlyBreakdown.first { it.yearMonth == java.time.YearMonth.of(2026, 4) }
+    assertEquals(9_666L, apr.totalCents)
+    assertEquals(3, apr.installmentCount)
+
+    // May 2026: $30.00 (A) + $33.35 (B#3) = $63.35 (2 pmts)
+    val may = horizon.monthlyBreakdown.first { it.yearMonth == java.time.YearMonth.of(2026, 5) }
+    assertEquals(6_335L, may.totalCents)
+    assertEquals(2, may.installmentCount)
+
+    // Jun 2026: $30.00 (A), Jul 2026: $10.00 (A final)
+    assertEquals(3_000L, horizon.monthlyBreakdown.first { it.yearMonth == java.time.YearMonth.of(2026, 6) }.totalCents)
+    assertEquals(1_000L, horizon.monthlyBreakdown.first { it.yearMonth == java.time.YearMonth.of(2026, 7) }.totalCents)
+
+    // Empty BNPL list
+    val emptyHorizon = DmzEngine.calculateBnplHorizonSummary(listOf(billIgnored))
+    assertEquals(0, emptyHorizon.activePlanCount)
+    assertEquals(0L, emptyHorizon.totalRemainingCents)
+    assertNull(emptyHorizon.clearedYearMonth)
+    assertTrue(emptyHorizon.monthlyBreakdown.isEmpty())
+  }
 }

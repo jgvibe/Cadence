@@ -13,6 +13,7 @@ import com.example.domain.BudgetEntryRules
 import com.example.domain.BudgetMathCalculator
 import com.example.domain.CategoryMutationResult
 import com.example.domain.DateRangePreset
+import com.example.domain.DmzBnplHorizonSummary
 import com.example.domain.DmzEngine
 import com.example.domain.DmzPaymentResult
 import com.example.domain.EntryWarning
@@ -221,6 +222,7 @@ sealed interface BudgetUiState {
     val dmzSortedItems: List<DmzItem> = emptyList(),
     val dmzDueThisMonthCents: Long = 0L,
     val dmzTotalBnplRemainingCents: Long = 0L,
+    val dmzBnplHorizon: DmzBnplHorizonSummary = DmzBnplHorizonSummary(0L, 0, null, emptyList()),
     val hasDmzDueOrOverdue: Boolean = false,
     val isDmzRefreshing: Boolean = false,
     val dmzSyncNonce: Long = 0L,
@@ -369,10 +371,12 @@ class BudgetViewModel(
     val today = LocalDate.now()
     _uiState.update { state ->
       if (state is BudgetUiState.Main) {
+        val bnplHorizon = DmzEngine.calculateBnplHorizonSummary(state.data.dmzItems)
         val refreshedDmz = state.copy(
           dmzSortedItems = DmzEngine.sortItems(state.data.dmzItems, today),
           dmzDueThisMonthCents = DmzEngine.calculateDueThisMonthCents(state.data.dmzItems, today),
-          dmzTotalBnplRemainingCents = DmzEngine.calculateTotalBnplRemainingCents(state.data.dmzItems),
+          dmzTotalBnplRemainingCents = bnplHorizon.totalRemainingCents,
+          dmzBnplHorizon = bnplHorizon,
           hasDmzDueOrOverdue = DmzEngine.hasDueTodayOrOverdue(state.data.dmzItems, today),
           tallySnapshot = TallyEngine.buildSnapshot(state.data.tallyEntries, YearMonth.from(today)),
         )
@@ -602,7 +606,8 @@ class BudgetViewModel(
     val snapshot = BudgetMathCalculator.buildBriefSnapshot(data = data, today = today)
     val dmzSorted = DmzEngine.sortItems(data.dmzItems, today)
     val dmzDueThisMonth = DmzEngine.calculateDueThisMonthCents(data.dmzItems, today)
-    val dmzBnplRemaining = DmzEngine.calculateTotalBnplRemainingCents(data.dmzItems)
+    val dmzBnplHorizon = DmzEngine.calculateBnplHorizonSummary(data.dmzItems)
+    val dmzBnplRemaining = dmzBnplHorizon.totalRemainingCents
     val hasDmzAlert = DmzEngine.hasDueTodayOrOverdue(data.dmzItems, today)
     val tallySnapshot = TallyEngine.buildSnapshot(data.tallyEntries, YearMonth.from(today))
 
@@ -645,6 +650,7 @@ class BudgetViewModel(
       dmzSortedItems = dmzSorted,
       dmzDueThisMonthCents = dmzDueThisMonth,
       dmzTotalBnplRemainingCents = dmzBnplRemaining,
+      dmzBnplHorizon = dmzBnplHorizon,
       hasDmzDueOrOverdue = hasDmzAlert,
       isDmzRefreshing = overrideIsDmzRefreshing,
       dmzSyncNonce = overrideDmzSyncNonce,
@@ -2311,23 +2317,6 @@ class BudgetViewModel(
         return true
       }
     }
-  }
-
-  fun pushBackDmzItem(itemId: String) {
-    val current = _uiState.value as? BudgetUiState.Main ?: return
-    val item = current.data.dmzItems.firstOrNull { it.id == itemId } ?: return
-    val pushed = DmzEngine.pushBack(item)
-    val updatedData = current.data.copy(
-      dmzItems = current.data.dmzItems.map { if (it.id == itemId) pushed else it },
-    )
-    persistAndRefresh(
-      updatedData = updatedData,
-      previous = current,
-      snackbar = EntrySnackbarEvent.Info(
-        id = ++snackbarCounter,
-        message = "Pushed ${pushed.name} to ${pushed.nextDueDate} (${CurrencyFormatter.formatCad(pushed.currentDueAmountCents)})",
-      ),
-    )
   }
 
   fun updateDmzItem(updatedItem: DmzItem) {

@@ -795,6 +795,7 @@ fun RecurringWizardOverlay(
                   }
                   HorizontalDivider(color = tokens.dividerColor)
 
+                  val isBillPreview = itemType == DmzItemType.BILL
                   val shown = if (preview.entries.size <= 6) {
                     preview.entries
                   } else {
@@ -806,7 +807,11 @@ fun RecurringWizardOverlay(
                       horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                       Text(
-                        text = "#${entry.index} · ${entry.date.format(wizardDateFormatter)}",
+                        text = if (isBillPreview) {
+                          entry.date.format(wizardDateFormatter)
+                        } else {
+                          "#${entry.index} · ${entry.date.format(wizardDateFormatter)}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = tokens.textSecondary,
                       )
@@ -815,6 +820,20 @@ fun RecurringWizardOverlay(
                         style = tokens.moneyBodyStyle.copy(fontSize = 13.sp, color = cs.onSurface),
                       )
                     }
+                  }
+                  if (isBillPreview) {
+                    HorizontalDivider(color = tokens.dividerColor.copy(alpha = 0.5f))
+                    val ongoingCadence = if (resolvedIntervalCount == 1 && resolvedIntervalUnit == DmzIntervalUnit.DAYS) {
+                      "daily"
+                    } else {
+                      DmzEngine.formatCadenceLabel(resolvedIntervalCount, resolvedIntervalUnit).lowercase(Locale.ROOT)
+                    }
+                    Text(
+                      text = stringResource(R.string.wizard_bill_ongoing_footer, ongoingCadence),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = tokens.textTertiary,
+                      modifier = Modifier.testTag("wizard_bill_ongoing_footer"),
+                    )
                   }
                   if (preview.entries.size > 6) {
                     val last = preview.entries.last()

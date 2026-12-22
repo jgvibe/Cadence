@@ -134,6 +134,12 @@ val StatusRedLight = Color(0xFFB91C1C)
 val StatusRedContainerLight = Color(0xFFFEE2E2)
 val StatusRedOnContainerLight = Color(0xFF7F1D1D)
 
+// DMZ Card Type Hairline Border Tints (subdued so overdue bright red stays distinct)
+val DmzBillBorderDark = Color(0xFF60A5FA)
+val DmzBnplBorderDark = Color(0xFFE05A64)
+val DmzBillBorderLight = Color(0xFF3B82F6)
+val DmzBnplBorderLight = Color(0xFFC94A53)
+
 // Swatch preview colors
 val SwatchEmerald = EmeraldPrimary
 val SwatchCrimson = CrimsonPrimaryDark

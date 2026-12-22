@@ -236,6 +236,11 @@ class LocalJsonRepository(
               if (item.remainingCount != null) put("remainingCount", item.remainingCount) else put("remainingCount", JSONObject.NULL)
               if (item.remainingTotalCents != null) put("remainingTotalCents", item.remainingTotalCents) else put("remainingTotalCents", JSONObject.NULL)
               put("hasInterest", item.hasInterest)
+              if (item.customRegularPaymentCents != null) {
+                put("customRegularPaymentCents", item.customRegularPaymentCents)
+              } else {
+                put("customRegularPaymentCents", JSONObject.NULL)
+              }
             },
           )
         }
@@ -440,6 +445,15 @@ class LocalJsonRepository(
         null
       }
       val hasInterest = decodeLegacyHasInterest(obj, type)
+      val customRegularPaymentCents = if (
+        type == DmzItemType.BNPL &&
+        obj.has("customRegularPaymentCents") &&
+        !obj.isNull("customRegularPaymentCents")
+      ) {
+        obj.optLong("customRegularPaymentCents", 0L).takeIf { it > 0L }
+      } else {
+        null
+      }
 
       items.add(
         DmzItem(
@@ -459,6 +473,7 @@ class LocalJsonRepository(
           remainingCount = remainingCount,
           remainingTotalCents = remainingTotalCents,
           hasInterest = hasInterest,
+          customRegularPaymentCents = customRegularPaymentCents,
         ),
       )
     }
@@ -787,6 +802,20 @@ class LocalJsonRepository(
           null
         }
         val hasInterest = decodeLegacyHasInterest(obj, type)
+        val customRegularPaymentCents = if (
+          type == DmzItemType.BNPL &&
+          obj.has("customRegularPaymentCents") &&
+          !obj.isNull("customRegularPaymentCents")
+        ) {
+          val custom = readStrictLong(obj, "customRegularPaymentCents")
+            ?: return BackupValidationResult.Invalid("Invalid customRegularPaymentCents for DMZ item '$name'.")
+          if (custom <= 0L) {
+            return BackupValidationResult.Invalid("BNPL item '$name' must have positive customRegularPaymentCents.")
+          }
+          custom
+        } else {
+          null
+        }
         dmzItems.add(
           DmzItem(
             id = id,
@@ -805,6 +834,7 @@ class LocalJsonRepository(
             remainingCount = remainingCount,
             remainingTotalCents = remainingTotalCents,
             hasInterest = hasInterest,
+            customRegularPaymentCents = customRegularPaymentCents,
           ),
         )
       }

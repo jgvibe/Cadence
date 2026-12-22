@@ -125,11 +125,11 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="@drawable/widget_action_pill_accent_bg"
+            android:background="@drawable/widget_tally_custom_pill_bg"
             android:gravity="center"
             android:maxLines="1"
             android:text="@string/tallies_quick_add_custom"
-            android:textColor="#34D399"
+            android:textColor="#93C5FD"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>

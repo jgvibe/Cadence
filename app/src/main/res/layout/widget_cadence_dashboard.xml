@@ -36,7 +36,7 @@
             android:paddingEnd="6dp"
             android:paddingBottom="2dp"
             android:text="@string/widget_status_on_track"
-            android:textColor="#86EFAC"
+            android:textColor="#34D399"
             android:textSize="8sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -116,7 +116,7 @@
             android:gravity="center"
             android:maxLines="1"
             android:text="@string/widget_action_add_wants"
-            android:textColor="#34D399"
+            android:textColor="#04261B"
             android:textSize="11sp"
             android:textStyle="bold" />
 

@@ -5,139 +5,83 @@ import android.os.Build
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.glance.color.ColorProvider
 import androidx.glance.unit.ColorProvider
-import com.example.model.AccentPreset
-import com.example.model.AppSettings
-import com.example.model.CardStyle
-import com.example.model.CornerStyle
-import com.example.model.ThemeMode
-import com.example.ui.theme.AmberContainerDark
-import com.example.ui.theme.AmberContainerLight
-import com.example.ui.theme.AmberOnContainerDark
-import com.example.ui.theme.AmberOnContainerLight
-import com.example.ui.theme.AmberOnPrimaryDark
-import com.example.ui.theme.AmberOnPrimaryLight
-import com.example.ui.theme.AmberPrimaryDark
-import com.example.ui.theme.AmberPrimaryLight
-import com.example.ui.theme.CrimsonContainerDark
-import com.example.ui.theme.CrimsonContainerLight
-import com.example.ui.theme.CrimsonOnContainerDark
-import com.example.ui.theme.CrimsonOnContainerLight
-import com.example.ui.theme.CrimsonOnPrimaryDark
-import com.example.ui.theme.CrimsonOnPrimaryLight
-import com.example.ui.theme.CrimsonPrimaryDark
-import com.example.ui.theme.CrimsonPrimaryLight
-import com.example.ui.theme.CyanContainerDark
-import com.example.ui.theme.CyanContainerLight
-import com.example.ui.theme.CyanOnContainerDark
-import com.example.ui.theme.CyanOnContainerLight
-import com.example.ui.theme.CyanOnPrimaryDark
-import com.example.ui.theme.CyanOnPrimaryLight
-import com.example.ui.theme.CyanPrimaryDark
-import com.example.ui.theme.CyanPrimaryLight
-import com.example.ui.theme.DmzBillBorderDark
-import com.example.ui.theme.DmzBillBorderLight
-import com.example.ui.theme.DmzBnplBorderDark
-import com.example.ui.theme.DmzBnplBorderLight
-import com.example.ui.theme.EmeraldContainer
-import com.example.ui.theme.EmeraldContainerLight
-import com.example.ui.theme.EmeraldOnContainer
-import com.example.ui.theme.EmeraldOnContainerLight
-import com.example.ui.theme.EmeraldOnPrimary
-import com.example.ui.theme.EmeraldOnPrimaryLight
-import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.EmeraldPrimaryLight
-import com.example.ui.theme.LightOutline
-import com.example.ui.theme.LightOutlineStrong
-import com.example.ui.theme.LightSurface
-import com.example.ui.theme.LightSurfaceHigh
-import com.example.ui.theme.LightSurfaceVariant
-import com.example.ui.theme.LightTextPrimary
-import com.example.ui.theme.LightTextSecondary
-import com.example.ui.theme.LightTextTertiary
-import com.example.ui.theme.OledOutline
-import com.example.ui.theme.OledOutlineStrong
-import com.example.ui.theme.OledSurface
-import com.example.ui.theme.OledSurfaceHigh
-import com.example.ui.theme.OledSurfaceVariant
-import com.example.ui.theme.SlateNeeds
-import com.example.ui.theme.SlateNeedsContainer
-import com.example.ui.theme.SlateNeedsContainerLight
-import com.example.ui.theme.SlateNeedsLight
-import com.example.ui.theme.SoftDarkOutline
-import com.example.ui.theme.SoftDarkOutlineStrong
-import com.example.ui.theme.SoftDarkSurface
-import com.example.ui.theme.SoftDarkSurfaceHigh
-import com.example.ui.theme.SoftDarkSurfaceVariant
-import com.example.ui.theme.StatusAmber
-import com.example.ui.theme.StatusAmberContainer
-import com.example.ui.theme.StatusAmberContainerLight
-import com.example.ui.theme.StatusAmberLight
-import com.example.ui.theme.StatusAmberOnContainer
-import com.example.ui.theme.StatusAmberOnContainerLight
-import com.example.ui.theme.StatusGreen
-import com.example.ui.theme.StatusGreenContainer
-import com.example.ui.theme.StatusGreenContainerLight
-import com.example.ui.theme.StatusGreenLight
-import com.example.ui.theme.StatusGreenOnContainer
-import com.example.ui.theme.StatusGreenOnContainerLight
-import com.example.ui.theme.StatusRed
-import com.example.ui.theme.StatusRedContainer
-import com.example.ui.theme.StatusRedContainerLight
-import com.example.ui.theme.StatusRedLight
-import com.example.ui.theme.StatusRedOnContainer
-import com.example.ui.theme.StatusRedOnContainerLight
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.TextTertiary
-import com.example.ui.theme.VioletContainerDark
-import com.example.ui.theme.VioletContainerLight
-import com.example.ui.theme.VioletOnContainerDark
-import com.example.ui.theme.VioletOnContainerLight
-import com.example.ui.theme.VioletOnPrimaryDark
-import com.example.ui.theme.VioletOnPrimaryLight
-import com.example.ui.theme.VioletPrimaryDark
-import com.example.ui.theme.VioletPrimaryLight
+
+// Fixed widget-scoped dark neutral surfaces & borders (decoupled from in-app dynamic theme)
+internal val WidgetCardBgColor = Color(0xFF0E1013)
+internal val WidgetCardBorderColor = Color(0xFF2D323B)
+internal val WidgetDividerColor = Color(0xFF23272F)
+internal val WidgetPillBgColor = Color(0xFF1A1D22)
+internal val WidgetPillBorderColor = Color(0xFF343A44)
+
+// Fixed widget-scoped neutral text hierarchy
+internal val WidgetTextPrimaryColor = Color(0xFFF5F7FA)
+internal val WidgetTextSecondaryColor = Color(0xFFA0AAB4)
+internal val WidgetTextTertiaryColor = Color(0xFF838C97)
+
+// Locked Cadence Emerald semantic tokens (Safe to Spend positive cues & + Log primary action)
+internal val WidgetEmeraldColor = Color(0xFF34D399)
+internal val WidgetOnEmeraldColor = Color(0xFF04261B)
+internal val WidgetEmeraldContainerColor = Color(0xFF0D3327)
+internal val WidgetOnEmeraldContainerColor = Color(0xFF34D399)
+
+// Locked transfer slate token
+internal val WidgetTransferSlateColor = Color(0xFF94A3B8)
+
+// Locked warning & danger semantic tokens
+internal val WidgetStatusAmberColor = Color(0xFFFBBF24)
+internal val WidgetStatusAmberBgColor = Color(0xFF332305)
+internal val WidgetStatusAmberTextColor = Color(0xFFFDE68A)
+
+internal val WidgetStatusRedColor = Color(0xFFEF4444)
+internal val WidgetStatusRedBgColor = Color(0xFF381012)
+internal val WidgetStatusRedTextColor = Color(0xFFFCA5A5)
+
+// Locked red semantic treatment for DMZ Tally Undo
+internal val WidgetUndoRedBgColor = Color(0xFF2C1115)
+internal val WidgetUndoRedBorderColor = Color(0xFFEF4444)
+internal val WidgetUndoRedTextColor = Color(0xFFF87171)
+
+// Locked steel/slate blue semantic tokens for DMZ accents (DMZ · USD badge, + Custom, Next: bill chip)
+internal val WidgetDmzBlueBgColor = Color(0xFF122234)
+internal val WidgetDmzBlueBorderColor = Color(0xFF5B8BC0)
+internal val WidgetDmzBlueTextColor = Color(0xFF93C5FD)
+
+// Preserved red-outlined Next: BNPL micro-badge border
+internal val WidgetDmzBnplBorderColor = Color(0xFFE05A64).copy(alpha = 0.78f)
 
 /**
- * Glance-compatible visual tokens derived directly from the app's persisted
- * [AppSettings] (ThemeMode, AccentPreset, CardStyle, CornerStyle).
- *
- * Border stroke widths are intentionally 2x–2.5x DPI-scaled (2.dp–2.5.dp outer card,
- * 1.5.dp pills) so accent borders render crisply on high-density displays.
+ * Fixed dark-neutral Glance visual tokens shared by both homescreen widgets.
+ * Intentionally decoupled from the active in-app theme so widgets always render
+ * with consistent dark neutral surfaces, subtle neutral card borders, and locked
+ * semantic accent colors.
  */
 data class WidgetPalette(
   val cardBackground: ColorProvider,
   val cardBorder: ColorProvider,
-  val tallyCardBorder: ColorProvider,
-  val surfaceContainer: ColorProvider,
-  val surfaceContainerHigh: ColorProvider,
   val divider: ColorProvider,
   val textPrimary: ColorProvider,
   val textSecondary: ColorProvider,
   val textTertiary: ColorProvider,
-  val accent: ColorProvider,
-  val onAccent: ColorProvider,
-  val accentContainer: ColorProvider,
-  val onAccentContainer: ColorProvider,
-  val accentBorder: ColorProvider,
   val pillBackground: ColorProvider,
   val pillBorder: ColorProvider,
-  val needsFg: ColorProvider,
-  val needsBg: ColorProvider,
-  val statusGreen: ColorProvider,
-  val statusGreenBg: ColorProvider,
-  val statusGreenText: ColorProvider,
+  val emerald: ColorProvider,
+  val onEmerald: ColorProvider,
+  val emeraldContainer: ColorProvider,
+  val onEmeraldContainer: ColorProvider,
+  val transferFg: ColorProvider,
   val statusAmber: ColorProvider,
   val statusAmberBg: ColorProvider,
   val statusAmberText: ColorProvider,
   val statusRed: ColorProvider,
   val statusRedBg: ColorProvider,
   val statusRedText: ColorProvider,
-  val dmzBadgeBg: ColorProvider,
-  val dmzBadgeBorder: ColorProvider,
-  val dmzBadgeText: ColorProvider,
+  val undoBg: ColorProvider,
+  val undoBorder: ColorProvider,
+  val undoText: ColorProvider,
+  val dmzBlueBg: ColorProvider,
+  val dmzBlueBorder: ColorProvider,
+  val dmzBlueText: ColorProvider,
   val dmzBnplBorder: ColorProvider,
   val cardBorderWidth: Dp,
   val pillBorderWidth: Dp,
@@ -148,46 +92,10 @@ data class WidgetPalette(
 
 object WidgetTheme {
 
-  private data class AccentSet(
-    val primary: Color,
-    val onPrimary: Color,
-    val container: Color,
-    val onContainer: Color,
-  )
-
-  private fun accentFor(preset: AccentPreset, isDark: Boolean): AccentSet = when (preset) {
-    AccentPreset.EMERALD, AccentPreset.DYNAMIC_WALLPAPER -> if (isDark) {
-      AccentSet(EmeraldPrimary, EmeraldOnPrimary, EmeraldContainer, EmeraldOnContainer)
-    } else {
-      AccentSet(EmeraldPrimaryLight, EmeraldOnPrimaryLight, EmeraldContainerLight, EmeraldOnContainerLight)
-    }
-    AccentPreset.CRIMSON -> if (isDark) {
-      AccentSet(CrimsonPrimaryDark, CrimsonOnPrimaryDark, CrimsonContainerDark, CrimsonOnContainerDark)
-    } else {
-      AccentSet(CrimsonPrimaryLight, CrimsonOnPrimaryLight, CrimsonContainerLight, CrimsonOnContainerLight)
-    }
-    AccentPreset.CYAN -> if (isDark) {
-      AccentSet(CyanPrimaryDark, CyanOnPrimaryDark, CyanContainerDark, CyanOnContainerDark)
-    } else {
-      AccentSet(CyanPrimaryLight, CyanOnPrimaryLight, CyanContainerLight, CyanOnContainerLight)
-    }
-    AccentPreset.VIOLET -> if (isDark) {
-      AccentSet(VioletPrimaryDark, VioletOnPrimaryDark, VioletContainerDark, VioletOnContainerDark)
-    } else {
-      AccentSet(VioletPrimaryLight, VioletOnPrimaryLight, VioletContainerLight, VioletOnContainerLight)
-    }
-    AccentPreset.AMBER -> if (isDark) {
-      AccentSet(AmberPrimaryDark, AmberOnPrimaryDark, AmberContainerDark, AmberOnContainerDark)
-    } else {
-      AccentSet(AmberPrimaryLight, AmberOnPrimaryLight, AmberContainerLight, AmberOnContainerLight)
-    }
-  }
-
-  private fun colorForMode(mode: ThemeMode, light: Color, dark: Color): ColorProvider = when (mode) {
-    ThemeMode.LIGHT -> ColorProvider(light)
-    ThemeMode.OLED_BLACK, ThemeMode.SOFT_DARK -> ColorProvider(dark)
-    ThemeMode.SYSTEM -> ColorProvider(day = light, night = dark)
-  }
+  private val DEFAULT_OUTER_RADIUS = 20.dp
+  private val CARD_BORDER_WIDTH = 2.dp
+  private val PILL_BORDER_WIDTH = 1.5.dp
+  private val PILL_CORNER_RADIUS = 12.dp
 
   fun resolveSystemCornerRadiusDp(context: Context): Dp {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -204,109 +112,47 @@ object WidgetTheme {
   }
 
   fun resolve(
-    settings: AppSettings,
     systemCornerRadiusDp: Dp? = null,
   ): WidgetPalette {
-    val mode = settings.themeMode
-    val isPureOled = mode == ThemeMode.OLED_BLACK
-    val darkAccent = accentFor(settings.accentPreset, isDark = true)
-    val lightAccent = accentFor(settings.accentPreset, isDark = false)
-
-    val darkSurface = if (isPureOled) OledSurface else SoftDarkSurface
-    val darkSurfaceVar = if (isPureOled) OledSurfaceVariant else SoftDarkSurfaceVariant
-    val darkSurfaceHigh = if (isPureOled) OledSurfaceHigh else SoftDarkSurfaceHigh
-    val darkOutline = if (isPureOled) OledOutline else SoftDarkOutline
-    val darkOutlineStrong = if (isPureOled) OledOutlineStrong else SoftDarkOutlineStrong
-
-    val darkCardBg = when (settings.cardStyle) {
-      CardStyle.TONAL -> darkSurfaceVar
-      CardStyle.MINIMAL, CardStyle.OUTLINED_ACCENT -> darkSurface
-    }
-    val lightCardBg = when (settings.cardStyle) {
-      CardStyle.TONAL -> LightSurfaceVariant
-      CardStyle.MINIMAL, CardStyle.OUTLINED_ACCENT -> LightSurface
-    }
-
-    val darkCardBorder = when (settings.cardStyle) {
-      CardStyle.OUTLINED_ACCENT -> darkAccent.primary.copy(alpha = 0.78f)
-      CardStyle.MINIMAL -> darkOutlineStrong
-      CardStyle.TONAL -> darkAccent.primary.copy(alpha = 0.45f)
-    }
-    val lightCardBorder = when (settings.cardStyle) {
-      CardStyle.OUTLINED_ACCENT -> lightAccent.primary.copy(alpha = 0.80f)
-      CardStyle.MINIMAL -> LightOutlineStrong
-      CardStyle.TONAL -> lightAccent.primary.copy(alpha = 0.45f)
-    }
-
-    // Crisp 2x-2.5x DPI-scaled borders for QHD+ high-density displays
-    val cardBorderWidth = when (settings.cardStyle) {
-      CardStyle.OUTLINED_ACCENT -> 2.5.dp
-      CardStyle.MINIMAL, CardStyle.TONAL -> 2.dp
-    }
-    val pillBorderWidth = 1.5.dp
-
-    val configuredRadius = when (settings.cornerStyle) {
-      CornerStyle.SHARP -> 12.dp
-      CornerStyle.BALANCED -> 20.dp
-      CornerStyle.PILL -> 24.dp
-    }
     val outerRadius = if (systemCornerRadiusDp != null && systemCornerRadiusDp > 0.dp) {
       systemCornerRadiusDp
     } else {
-      configuredRadius
+      DEFAULT_OUTER_RADIUS
     }
-    val innerRadius = (outerRadius - cardBorderWidth).coerceAtLeast(8.dp)
-    val pillRadius = when (settings.cornerStyle) {
-      CornerStyle.SHARP -> 8.dp
-      CornerStyle.BALANCED -> 12.dp
-      CornerStyle.PILL -> 18.dp
-    }
-
-    // Distinct DMZ/Tally slate-blue border accent so Tally widget is visually separated from Safe-to-Spend
-    val darkTallyBorder = DmzBillBorderDark.copy(alpha = 0.72f)
-    val lightTallyBorder = DmzBillBorderLight.copy(alpha = 0.75f)
+    val innerRadius = (outerRadius - CARD_BORDER_WIDTH).coerceAtLeast(8.dp)
 
     return WidgetPalette(
-      cardBackground = colorForMode(mode, lightCardBg, darkCardBg),
-      cardBorder = colorForMode(mode, lightCardBorder, darkCardBorder),
-      tallyCardBorder = colorForMode(mode, lightTallyBorder, darkTallyBorder),
-      surfaceContainer = colorForMode(mode, LightSurfaceVariant, darkSurfaceVar),
-      surfaceContainerHigh = colorForMode(mode, LightSurfaceHigh, darkSurfaceHigh),
-      divider = colorForMode(mode, LightOutline, darkOutline),
-      textPrimary = colorForMode(mode, LightTextPrimary, TextPrimary),
-      textSecondary = colorForMode(mode, LightTextSecondary, TextSecondary),
-      textTertiary = colorForMode(mode, LightTextTertiary, TextTertiary),
-      accent = colorForMode(mode, lightAccent.primary, darkAccent.primary),
-      onAccent = colorForMode(mode, lightAccent.onPrimary, darkAccent.onPrimary),
-      accentContainer = colorForMode(mode, lightAccent.container, darkAccent.container),
-      onAccentContainer = colorForMode(mode, lightAccent.onContainer, darkAccent.onContainer),
-      accentBorder = colorForMode(
-        mode,
-        lightAccent.primary.copy(alpha = 0.72f),
-        darkAccent.primary.copy(alpha = 0.70f),
-      ),
-      pillBackground = colorForMode(mode, LightSurfaceHigh, darkSurfaceHigh),
-      pillBorder = colorForMode(mode, LightOutlineStrong, darkOutlineStrong),
-      needsFg = colorForMode(mode, SlateNeedsLight, SlateNeeds),
-      needsBg = colorForMode(mode, SlateNeedsContainerLight, SlateNeedsContainer),
-      statusGreen = colorForMode(mode, StatusGreenLight, StatusGreen),
-      statusGreenBg = colorForMode(mode, StatusGreenContainerLight, StatusGreenContainer),
-      statusGreenText = colorForMode(mode, StatusGreenOnContainerLight, StatusGreenOnContainer),
-      statusAmber = colorForMode(mode, StatusAmberLight, StatusAmber),
-      statusAmberBg = colorForMode(mode, StatusAmberContainerLight, StatusAmberContainer),
-      statusAmberText = colorForMode(mode, StatusAmberOnContainerLight, StatusAmberOnContainer),
-      statusRed = colorForMode(mode, StatusRedLight, StatusRed),
-      statusRedBg = colorForMode(mode, StatusRedContainerLight, StatusRedContainer),
-      statusRedText = colorForMode(mode, StatusRedOnContainerLight, StatusRedOnContainer),
-      dmzBadgeBg = colorForMode(mode, Color(0xFFE0ECFF), Color(0xFF102033)),
-      dmzBadgeBorder = colorForMode(mode, DmzBillBorderLight.copy(alpha = 0.75f), DmzBillBorderDark.copy(alpha = 0.75f)),
-      dmzBadgeText = colorForMode(mode, Color(0xFF1D4ED8), Color(0xFF93C5FD)),
-      dmzBnplBorder = colorForMode(mode, DmzBnplBorderLight.copy(alpha = 0.78f), DmzBnplBorderDark.copy(alpha = 0.78f)),
-      cardBorderWidth = cardBorderWidth,
-      pillBorderWidth = pillBorderWidth,
+      cardBackground = ColorProvider(WidgetCardBgColor),
+      cardBorder = ColorProvider(WidgetCardBorderColor),
+      divider = ColorProvider(WidgetDividerColor),
+      textPrimary = ColorProvider(WidgetTextPrimaryColor),
+      textSecondary = ColorProvider(WidgetTextSecondaryColor),
+      textTertiary = ColorProvider(WidgetTextTertiaryColor),
+      pillBackground = ColorProvider(WidgetPillBgColor),
+      pillBorder = ColorProvider(WidgetPillBorderColor),
+      emerald = ColorProvider(WidgetEmeraldColor),
+      onEmerald = ColorProvider(WidgetOnEmeraldColor),
+      emeraldContainer = ColorProvider(WidgetEmeraldContainerColor),
+      onEmeraldContainer = ColorProvider(WidgetOnEmeraldContainerColor),
+      transferFg = ColorProvider(WidgetTransferSlateColor),
+      statusAmber = ColorProvider(WidgetStatusAmberColor),
+      statusAmberBg = ColorProvider(WidgetStatusAmberBgColor),
+      statusAmberText = ColorProvider(WidgetStatusAmberTextColor),
+      statusRed = ColorProvider(WidgetStatusRedColor),
+      statusRedBg = ColorProvider(WidgetStatusRedBgColor),
+      statusRedText = ColorProvider(WidgetStatusRedTextColor),
+      undoBg = ColorProvider(WidgetUndoRedBgColor),
+      undoBorder = ColorProvider(WidgetUndoRedBorderColor),
+      undoText = ColorProvider(WidgetUndoRedTextColor),
+      dmzBlueBg = ColorProvider(WidgetDmzBlueBgColor),
+      dmzBlueBorder = ColorProvider(WidgetDmzBlueBorderColor),
+      dmzBlueText = ColorProvider(WidgetDmzBlueTextColor),
+      dmzBnplBorder = ColorProvider(WidgetDmzBnplBorderColor),
+      cardBorderWidth = CARD_BORDER_WIDTH,
+      pillBorderWidth = PILL_BORDER_WIDTH,
       outerCornerRadius = outerRadius,
       innerCornerRadius = innerRadius,
-      pillCornerRadius = pillRadius,
+      pillCornerRadius = PILL_CORNER_RADIUS,
     )
   }
 }

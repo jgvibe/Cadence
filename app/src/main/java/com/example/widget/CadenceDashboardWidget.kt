@@ -83,7 +83,6 @@ class CadenceDashboardWidget : GlanceAppWidget() {
         DashboardWidgetRenderState(
           model = WidgetSnapshotBuilder.build(data = freshData, today = today),
           palette = WidgetTheme.resolve(
-            settings = freshData.settings,
             systemCornerRadiusDp = WidgetTheme.resolveSystemCornerRadiusDp(appContext),
           ),
         )
@@ -281,9 +280,9 @@ private fun Standard4x2Content(
         val (statusText, statusBg, statusBorder, statusTextColor) = when (model.wantsStatus) {
           WantsBudgetStatus.GREEN -> Quad(
             context.getString(R.string.widget_status_on_track),
-            palette.statusGreenBg,
-            palette.statusGreen,
-            palette.statusGreenText,
+            palette.emeraldContainer,
+            palette.emerald,
+            palette.onEmeraldContainer,
           )
           WantsBudgetStatus.AMBER -> Quad(
             context.getString(R.string.widget_status_over_pace),
@@ -490,8 +489,8 @@ private fun Standard4x2Content(
               )
               Spacer(modifier = GlanceModifier.width(6.dp))
               val amtColor = when (item.type) {
-                TransactionType.INCOME -> palette.statusGreen
-                TransactionType.TRANSFER -> palette.needsFg
+                TransactionType.INCOME -> palette.emerald
+                TransactionType.TRANSFER -> palette.transferFg
                 TransactionType.EXPENSE -> palette.textPrimary
               }
               Text(
@@ -561,7 +560,7 @@ private fun QuickLogFavoritesBar(
         QuickLogPill(
           label = fav.label,
           palette = palette,
-          accented = fav.isWantsAccount,
+          style = QuickLogPillStyle.NEUTRAL,
           modifier = GlanceModifier
             .defaultWeight()
             .fillMaxHeight(),
@@ -581,7 +580,7 @@ private fun QuickLogFavoritesBar(
       QuickLogPill(
         label = context.getString(R.string.widget_action_quick_log),
         palette = palette,
-        accented = true,
+        style = QuickLogPillStyle.PRIMARY_EMERALD,
         modifier = GlanceModifier
           .width(58.dp)
           .fillMaxHeight(),
@@ -594,7 +593,7 @@ private fun QuickLogFavoritesBar(
       QuickLogPill(
         label = context.getString(R.string.widget_action_add_needs),
         palette = palette,
-        accented = false,
+        style = QuickLogPillStyle.NEUTRAL,
         modifier = GlanceModifier
           .defaultWeight()
           .fillMaxHeight(),
@@ -607,7 +606,7 @@ private fun QuickLogFavoritesBar(
       QuickLogPill(
         label = context.getString(R.string.widget_action_add_wants),
         palette = palette,
-        accented = true,
+        style = QuickLogPillStyle.PRIMARY_EMERALD,
         modifier = GlanceModifier
           .defaultWeight()
           .fillMaxHeight(),
@@ -620,7 +619,7 @@ private fun QuickLogFavoritesBar(
       QuickLogPill(
         label = context.getString(R.string.widget_action_favorites),
         palette = palette,
-        accented = false,
+        style = QuickLogPillStyle.NEUTRAL,
         modifier = GlanceModifier
           .defaultWeight()
           .fillMaxHeight(),
@@ -633,44 +632,70 @@ private fun QuickLogFavoritesBar(
   }
 }
 
+private enum class QuickLogPillStyle {
+  NEUTRAL,
+  PRIMARY_EMERALD,
+}
+
 @Composable
 private fun QuickLogPill(
   label: String,
   palette: WidgetPalette,
-  accented: Boolean,
+  style: QuickLogPillStyle,
   modifier: GlanceModifier,
   actionIntent: android.content.Intent,
 ) {
-  val borderColor = if (accented) palette.accentBorder else palette.pillBorder
-  val bgColor = if (accented) palette.accentContainer else palette.pillBackground
-  val textColor = if (accented) palette.accent else palette.textPrimary
-
-  Box(
-    modifier = modifier
-      .cornerRadius(palette.pillCornerRadius)
-      .background(borderColor)
-      .padding(palette.pillBorderWidth)
-      .clickable(actionStartActivity(actionIntent)),
-    contentAlignment = Alignment.Center,
-  ) {
-    Box(
-      modifier = GlanceModifier
-        .fillMaxSize()
-        .cornerRadius((palette.pillCornerRadius - palette.pillBorderWidth).coerceAtLeast(6.dp))
-        .background(bgColor)
-        .padding(horizontal = 6.dp),
-      contentAlignment = Alignment.Center,
-    ) {
-      Text(
-        text = label,
-        style = TextStyle(
-          color = textColor,
-          fontSize = 11.sp,
-          fontWeight = FontWeight.Bold,
-          textAlign = TextAlign.Center,
-        ),
-        maxLines = 1,
-      )
+  when (style) {
+    QuickLogPillStyle.PRIMARY_EMERALD -> {
+      Box(
+        modifier = modifier
+          .cornerRadius(palette.pillCornerRadius)
+          .background(palette.emerald)
+          .clickable(actionStartActivity(actionIntent))
+          .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = label,
+          style = TextStyle(
+            color = palette.onEmerald,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+          ),
+          maxLines = 1,
+        )
+      }
+    }
+    QuickLogPillStyle.NEUTRAL -> {
+      Box(
+        modifier = modifier
+          .cornerRadius(palette.pillCornerRadius)
+          .background(palette.pillBorder)
+          .padding(palette.pillBorderWidth)
+          .clickable(actionStartActivity(actionIntent)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Box(
+          modifier = GlanceModifier
+            .fillMaxSize()
+            .cornerRadius((palette.pillCornerRadius - palette.pillBorderWidth).coerceAtLeast(6.dp))
+            .background(palette.pillBackground)
+            .padding(horizontal = 6.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = label,
+            style = TextStyle(
+              color = palette.textPrimary,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold,
+              textAlign = TextAlign.Center,
+            ),
+            maxLines = 1,
+          )
+        }
+      }
     }
   }
 }
@@ -684,18 +709,18 @@ private fun NextDueMicroBadge(
   val bgColor = when {
     badge.isOverdue -> palette.statusRedBg
     badge.isUrgent -> palette.statusAmberBg
-    else -> palette.dmzBadgeBg
+    else -> palette.dmzBlueBg
   }
   val borderColor = when {
     badge.isOverdue -> palette.statusRed
     badge.isUrgent -> palette.statusAmber
     badge.isBnpl -> palette.dmzBnplBorder
-    else -> palette.dmzBadgeBorder
+    else -> palette.dmzBlueBorder
   }
   val textColor = when {
     badge.isOverdue -> palette.statusRedText
     badge.isUrgent -> palette.statusAmberText
-    else -> palette.dmzBadgeText
+    else -> palette.dmzBlueText
   }
 
   Box(
@@ -783,7 +808,7 @@ private fun pacingSubtextColor(
 ): ColorProvider {
   if (!model.hasWantsAccount) return palette.textSecondary
   return when (model.wantsStatus) {
-    WantsBudgetStatus.GREEN -> palette.accent
+    WantsBudgetStatus.GREEN -> palette.emerald
     WantsBudgetStatus.AMBER -> palette.statusAmber
     WantsBudgetStatus.RED -> palette.statusRedText
   }

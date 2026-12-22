@@ -8,12 +8,10 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.LocalJsonRepository
 import com.example.domain.BudgetMathCalculator
-import com.example.model.AccentPreset
 import com.example.model.Account
 import com.example.model.AccountRole
 import com.example.model.AppSettings
 import com.example.model.BudgetData
-import com.example.model.CardStyle
 import com.example.model.DmzIntervalUnit
 import com.example.model.DmzItem
 import com.example.model.DmzItemType
@@ -21,7 +19,6 @@ import com.example.model.DmzSubTab
 import com.example.model.FavoriteEntry
 import com.example.model.StarterCategories
 import com.example.model.TallyEntry
-import com.example.model.ThemeMode
 import com.example.model.Transaction
 import com.example.model.TransactionType
 import com.example.model.WantsBudgetStatus
@@ -314,20 +311,120 @@ class CadenceDashboardWidgetTest {
     assertNotNull(dashboardPreview)
     assertNotNull(tallyPreview)
 
-    val minimalPalette = WidgetTheme.resolve(
-      AppSettings(activeMonthKey = "2026-12", themeMode = ThemeMode.OLED_BLACK, cardStyle = CardStyle.MINIMAL),
+    val palette = WidgetTheme.resolve()
+    assertEquals(2.dp, palette.cardBorderWidth)
+    assertEquals(1.5.dp, palette.pillBorderWidth)
+    assertEquals(20.dp, palette.outerCornerRadius)
+    assertEquals(18.dp, palette.innerCornerRadius)
+  }
+
+  @Test
+  fun `safe to spend widget rounds compact Needs and Wants to whole dollars without altering balance math`() {
+    assertEquals("$4", WidgetSnapshotBuilder.formatRoundedWholeDollars(4_32L))
+    assertEquals("$5", WidgetSnapshotBuilder.formatRoundedWholeDollars(4_50L))
+    assertEquals("$227", WidgetSnapshotBuilder.formatRoundedWholeDollars(227_49L))
+    assertEquals("$1,235", WidgetSnapshotBuilder.formatRoundedWholeDollars(1_234_56L))
+    assertEquals("-$4", WidgetSnapshotBuilder.formatRoundedWholeDollars(-4_32L))
+    assertEquals("-$5", WidgetSnapshotBuilder.formatRoundedWholeDollars(-4_50L))
+    assertEquals("$0", WidgetSnapshotBuilder.formatRoundedWholeDollars(-30L))
+    assertEquals("$0", WidgetSnapshotBuilder.formatRoundedWholeDollars(0L))
+
+    val data = sampleBudgetData(
+      needsBalanceCents = 4_32L,
+      needsInflowCents = 100_00L,
+      wantsBalanceCents = 227_49L,
+      wantsInflowCents = 300_00L,
     )
-    val outlinedPalette = WidgetTheme.resolve(
-      AppSettings(
-        activeMonthKey = "2026-12",
-        themeMode = ThemeMode.SOFT_DARK,
-        accentPreset = AccentPreset.CYAN,
-        cardStyle = CardStyle.OUTLINED_ACCENT,
-      ),
+    val model = WidgetSnapshotBuilder.build(data, today, zoneUtc)
+    assertEquals("Needs $4", model.compactNeedsText)
+    assertEquals("Wants $227", model.compactWantsText)
+    assertEquals("$4.32 available", model.needsSummaryText)
+    assertTrue(model.wantsSummaryText.startsWith("$227.49"))
+  }
+
+  @Test
+  fun `favorite editor numpad handoff prefills positive amount and mode only for new favorites`() {
+    val incomePrefill = com.example.ui.favorites.resolveFavoriteEditorInitialValues(
+      existingFavorite = null,
+      initialType = TransactionType.INCOME,
+      initialAmountCents = 1_250L,
+      canTransfer = true,
     )
-    assertEquals(2.dp, minimalPalette.cardBorderWidth)
-    assertEquals(2.5.dp, outlinedPalette.cardBorderWidth)
-    assertEquals(1.5.dp, outlinedPalette.pillBorderWidth)
+    assertEquals(TransactionType.INCOME, incomePrefill.type)
+    assertEquals("12.50", incomePrefill.amountText)
+
+    val transferPrefill = com.example.ui.favorites.resolveFavoriteEditorInitialValues(
+      existingFavorite = null,
+      initialType = TransactionType.TRANSFER,
+      initialAmountCents = 5_000L,
+      canTransfer = true,
+    )
+    assertEquals(TransactionType.TRANSFER, transferPrefill.type)
+    assertEquals("50.00", transferPrefill.amountText)
+
+    val zeroPrefill = com.example.ui.favorites.resolveFavoriteEditorInitialValues(
+      existingFavorite = null,
+      initialType = TransactionType.EXPENSE,
+      initialAmountCents = 0L,
+      canTransfer = true,
+    )
+    assertEquals(TransactionType.EXPENSE, zeroPrefill.type)
+    assertEquals("", zeroPrefill.amountText)
+
+    val existing = FavoriteEntry(
+      id = "fav_1",
+      label = "Coffee",
+      type = TransactionType.EXPENSE,
+      accountId = "acc_wants",
+      categoryId = "cat_wants_online_shopping",
+      amountCents = 6_75L,
+      note = "Latte",
+      sortOrder = 0,
+    )
+    val editGuard = com.example.ui.favorites.resolveFavoriteEditorInitialValues(
+      existingFavorite = existing,
+      initialType = TransactionType.INCOME,
+      initialAmountCents = 99_99L,
+      canTransfer = true,
+    )
+    assertEquals(TransactionType.EXPENSE, editGuard.type)
+    assertEquals("6.75", editGuard.amountText)
+
+    // Creating a favorite while numpad has entered amount/mode must not clear numpad state
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val repo = LocalJsonRepository(app.applicationContext)
+    runBlocking { repo.save(sampleBudgetData()) }
+    val vm = BudgetViewModel(app)
+    repeat(20) {
+      Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+      if (vm.uiState.value is BudgetUiState.Main) return@repeat
+      Thread.sleep(15)
+    }
+    assertTrue(vm.uiState.value is BudgetUiState.Main)
+
+    vm.selectTransactionType(TransactionType.INCOME)
+    vm.onDigitPressed('1')
+    vm.onDigitPressed('4')
+    vm.onDecimalPressed()
+    vm.onDigitPressed('7')
+    vm.onDigitPressed('5')
+    val prefillCents = CurrencyFormatter.parseCadToCents((vm.uiState.value as BudgetUiState.Main).rawExpression)
+      ?.takeIf { it > 0L }
+    assertEquals(14_75L, prefillCents)
+
+    val result = vm.addFavorite(
+      label = "Bonus",
+      type = TransactionType.INCOME,
+      accountId = "acc_wants",
+      toAccountId = null,
+      categoryId = "cat_income",
+      amountCents = prefillCents!!,
+      note = "",
+    )
+    assertTrue(result is com.example.domain.FavoriteMutationResult.Success)
+    val mainAfterAdd = vm.uiState.value as BudgetUiState.Main
+    assertEquals("14.75", mainAfterAdd.rawExpression)
+    assertEquals(TransactionType.INCOME, mainAfterAdd.transactionType)
   }
 
   @Test
@@ -528,27 +625,11 @@ class CadenceDashboardWidgetTest {
     val systemRadius = WidgetTheme.resolveSystemCornerRadiusDp(context)
     assertTrue(systemRadius >= 16.dp && systemRadius <= 32.dp)
 
-    val minimalPalette = WidgetTheme.resolve(
-      settings = AppSettings(
-        activeMonthKey = "2026-12",
-        themeMode = ThemeMode.OLED_BLACK,
-        cardStyle = CardStyle.MINIMAL,
-      ),
+    val palette = WidgetTheme.resolve(
       systemCornerRadiusDp = 28.dp,
     )
-    assertEquals(28.dp, minimalPalette.outerCornerRadius)
-    assertEquals(26.dp, minimalPalette.innerCornerRadius)
-
-    val outlinedPalette = WidgetTheme.resolve(
-      settings = AppSettings(
-        activeMonthKey = "2026-12",
-        themeMode = ThemeMode.OLED_BLACK,
-        cardStyle = CardStyle.OUTLINED_ACCENT,
-      ),
-      systemCornerRadiusDp = 28.dp,
-    )
-    assertEquals(28.dp, outlinedPalette.outerCornerRadius)
-    assertEquals(25.5.dp, outlinedPalette.innerCornerRadius)
+    assertEquals(28.dp, palette.outerCornerRadius)
+    assertEquals(26.dp, palette.innerCornerRadius)
   }
 
   @Test

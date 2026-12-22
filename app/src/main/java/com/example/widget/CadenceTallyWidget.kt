@@ -87,7 +87,6 @@ class CadenceTallyWidget : GlanceAppWidget() {
             currentYearMonth = activeYearMonth,
           ),
           palette = WidgetTheme.resolve(
-            settings = freshData.settings,
             systemCornerRadiusDp = WidgetTheme.resolveSystemCornerRadiusDp(appContext),
           ),
         )
@@ -134,13 +133,13 @@ private fun TallyWidgetContent(
     GlanceModifier.cornerRadius(palette.outerCornerRadius)
   }
 
-  // Outer crisp border frame aligned to One UI / system widget corner radius
+  // Outer crisp neutral border frame aligned to One UI / system widget corner radius
   Box(
     modifier = GlanceModifier
       .fillMaxSize()
       .appWidgetBackground()
       .then(outerCornerModifier)
-      .background(palette.tallyCardBorder)
+      .background(palette.cardBorder)
       .padding(palette.cardBorderWidth),
   ) {
     Box(
@@ -183,21 +182,21 @@ private fun TallyWidgetContent(
           Box(
             modifier = GlanceModifier
               .cornerRadius(7.dp)
-              .background(palette.dmzBadgeBorder)
+              .background(palette.dmzBlueBorder)
               .padding(1.5.dp),
             contentAlignment = Alignment.Center,
           ) {
             Box(
               modifier = GlanceModifier
                 .cornerRadius(5.5.dp)
-                .background(palette.dmzBadgeBg)
+                .background(palette.dmzBlueBg)
                 .padding(horizontal = 6.dp, vertical = 2.dp),
               contentAlignment = Alignment.Center,
             ) {
               Text(
                 text = context.getString(R.string.widget_tally_badge_usd),
                 style = TextStyle(
-                  color = palette.dmzBadgeText,
+                  color = palette.dmzBlueText,
                   fontSize = 9.sp,
                   fontWeight = FontWeight.Bold,
                 ),
@@ -246,7 +245,7 @@ private fun TallyWidgetContent(
           Spacer(modifier = GlanceModifier.width(6.dp))
 
           if (historyPillLabel != null) {
-            TallyHistoryPill(
+            TallyHistoryLink(
               label = historyPillLabel,
               palette = palette,
               context = context,
@@ -329,7 +328,7 @@ private fun TallyWidgetContent(
               .defaultWeight()
               .fillMaxHeight()
               .cornerRadius(palette.pillCornerRadius)
-              .background(palette.accentBorder)
+              .background(palette.dmzBlueBorder)
               .padding(palette.pillBorderWidth)
               .clickable(
                 actionStartActivity(
@@ -345,14 +344,14 @@ private fun TallyWidgetContent(
               modifier = GlanceModifier
                 .fillMaxSize()
                 .cornerRadius((palette.pillCornerRadius - palette.pillBorderWidth).coerceAtLeast(6.dp))
-                .background(palette.accentContainer)
+                .background(palette.dmzBlueBg)
                 .padding(horizontal = 8.dp),
               contentAlignment = Alignment.Center,
             ) {
               Text(
                 text = context.getString(R.string.tallies_quick_add_custom),
                 style = TextStyle(
-                  color = palette.accent,
+                  color = palette.dmzBlueText,
                   fontSize = 11.sp,
                   fontWeight = FontWeight.Bold,
                   textAlign = TextAlign.Center,
@@ -369,7 +368,7 @@ private fun TallyWidgetContent(
                 .width(74.dp)
                 .fillMaxHeight()
                 .cornerRadius(palette.pillCornerRadius)
-                .background(palette.pillBorder)
+                .background(palette.undoBorder)
                 .padding(palette.pillBorderWidth)
                 .clickable(actionRunCallback<TallyUndoAction>()),
               contentAlignment = Alignment.Center,
@@ -378,14 +377,14 @@ private fun TallyWidgetContent(
                 modifier = GlanceModifier
                   .fillMaxSize()
                   .cornerRadius((palette.pillCornerRadius - palette.pillBorderWidth).coerceAtLeast(6.dp))
-                  .background(palette.pillBackground)
+                  .background(palette.undoBg)
                   .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
               ) {
                 Text(
                   text = context.getString(R.string.tallies_undo),
                   style = TextStyle(
-                    color = palette.textSecondary,
+                    color = palette.undoText,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
@@ -402,15 +401,13 @@ private fun TallyWidgetContent(
 }
 
 @Composable
-private fun TallyHistoryPill(
+private fun TallyHistoryLink(
   label: String,
   palette: WidgetPalette,
   context: Context,
 ) {
-  val pillCorner = palette.pillCornerRadius
-  val borderWidth = 1.2.dp
-  // Full 44dp-tall RemoteViews touch container with generous horizontal padding
-  // wrapping a subtle rounded pill matching the in-app Tallies entry-count chip.
+  // Borderless, fill-less muted gray text link right-aligned under "DMZ · USD"
+  // with full 44dp vertical height and generous horizontal touch padding.
   Box(
     modifier = GlanceModifier
       .fillMaxHeight()
@@ -422,37 +419,19 @@ private fun TallyHistoryPill(
           ),
         ),
       )
-      .padding(start = 4.dp),
+      .padding(start = 14.dp, end = 2.dp),
     contentAlignment = Alignment.CenterEnd,
   ) {
-    Box(
-      modifier = GlanceModifier
-        .height(34.dp)
-        .cornerRadius(pillCorner)
-        .background(palette.divider)
-        .padding(borderWidth),
-      contentAlignment = Alignment.Center,
-    ) {
-      Box(
-        modifier = GlanceModifier
-          .fillMaxHeight()
-          .cornerRadius((pillCorner - borderWidth).coerceAtLeast(6.dp))
-          .background(palette.surfaceContainer)
-          .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = label,
-          style = TextStyle(
-            color = palette.textSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Center,
-          ),
-          maxLines = 1,
-        )
-      }
-    }
+    Text(
+      text = label,
+      style = TextStyle(
+        color = palette.textTertiary,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
+        textAlign = TextAlign.End,
+      ),
+      maxLines = 1,
+    )
   }
 }
 

@@ -663,11 +663,15 @@ fun HomeScreen(
   }
 
   if (showAddFavoriteDialog && state.data.accounts.isNotEmpty()) {
+    val numpadAmountCents = CurrencyFormatter.parseCadToCents(state.rawExpression)
+      ?.takeIf { it > 0L }
     FavoriteEditorDialog(
       existingFavorite = null,
       accounts = state.data.accounts,
       allCategories = state.data.categories,
       defaultAccountId = state.loggingAccountId,
+      initialType = state.transactionType,
+      initialAmountCents = numpadAmountCents,
       onSave = onAddFavorite,
       onDismiss = { showAddFavoriteDialog = false },
     )

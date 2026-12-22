@@ -56,6 +56,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -75,7 +77,6 @@ import com.example.ui.home.AccountPickerSheet
 import com.example.ui.home.CategoryPickerSheet
 import com.example.ui.theme.CadenceTheme
 import com.example.util.CurrencyFormatter
-import java.util.Locale
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -401,12 +402,54 @@ private fun FavoriteSheetRowCard(
   }
 }
 
+internal data class FavoriteEditorInitialValues(
+  val type: TransactionType,
+  val amountText: String,
+)
+
+internal fun formatFavoriteAmountInput(amountCents: Long): String {
+  val safeCents = amountCents.coerceAtLeast(0L)
+  val dollars = safeCents / 100L
+  val cents = safeCents % 100L
+  return "$dollars.${cents.toString().padStart(2, '0')}"
+}
+
+internal fun resolveFavoriteEditorInitialValues(
+  existingFavorite: FavoriteEntry?,
+  initialType: TransactionType = TransactionType.EXPENSE,
+  initialAmountCents: Long? = null,
+  canTransfer: Boolean = true,
+): FavoriteEditorInitialValues {
+  if (existingFavorite != null) {
+    return FavoriteEditorInitialValues(
+      type = existingFavorite.type,
+      amountText = formatFavoriteAmountInput(existingFavorite.amountCents),
+    )
+  }
+  val resolvedType = if (initialType == TransactionType.TRANSFER && !canTransfer) {
+    TransactionType.EXPENSE
+  } else {
+    initialType
+  }
+  val resolvedAmountText = if (initialAmountCents != null && initialAmountCents > 0L) {
+    formatFavoriteAmountInput(initialAmountCents)
+  } else {
+    ""
+  }
+  return FavoriteEditorInitialValues(
+    type = resolvedType,
+    amountText = resolvedAmountText,
+  )
+}
+
 @Composable
 fun FavoriteEditorDialog(
   existingFavorite: FavoriteEntry?,
   accounts: List<Account>,
   allCategories: List<Category>,
   defaultAccountId: String,
+  initialType: TransactionType = TransactionType.EXPENSE,
+  initialAmountCents: Long? = null,
   onSave: (
     label: String,
     type: TransactionType,
@@ -420,12 +463,21 @@ fun FavoriteEditorDialog(
 ) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
+  val canTransfer = accounts.size >= 2
+  val initialValues = remember(existingFavorite?.id, initialType, initialAmountCents, canTransfer) {
+    resolveFavoriteEditorInitialValues(
+      existingFavorite = existingFavorite,
+      initialType = initialType,
+      initialAmountCents = initialAmountCents,
+      canTransfer = canTransfer,
+    )
+  }
 
   var label by remember(existingFavorite?.id) {
     mutableStateOf(existingFavorite?.label.orEmpty())
   }
-  var type by remember(existingFavorite?.id) {
-    mutableStateOf(existingFavorite?.type ?: TransactionType.EXPENSE)
+  var type by remember(existingFavorite?.id, initialValues.type) {
+    mutableStateOf(initialValues.type)
   }
   var accountId by remember(existingFavorite?.id, defaultAccountId) {
     val preferred = existingFavorite?.accountId ?: defaultAccountId
@@ -440,14 +492,8 @@ fun FavoriteEditorDialog(
   var categoryId by remember(existingFavorite?.id) {
     mutableStateOf(existingFavorite?.categoryId)
   }
-  var amountText by remember(existingFavorite?.id) {
-    mutableStateOf(
-      if (existingFavorite != null) {
-        String.format(Locale.ROOT, "%.2f", existingFavorite.amountCents / 100.0)
-      } else {
-        ""
-      },
-    )
+  var amountText by remember(existingFavorite?.id, initialValues.amountText) {
+    mutableStateOf(initialValues.amountText)
   }
   var noteText by remember(existingFavorite?.id) {
     mutableStateOf(existingFavorite?.note.orEmpty())
@@ -464,7 +510,6 @@ fun FavoriteEditorDialog(
   val currentAccount = accounts.firstOrNull { it.id == accountId } ?: accounts.first()
   val currentToAccount = accounts.firstOrNull { it.id == toAccountId && it.id != currentAccount.id }
     ?: accounts.firstOrNull { it.id != currentAccount.id }
-  val canTransfer = accounts.size >= 2
 
   val scopedCategories = remember(allCategories, currentAccount.role, type) {
     BudgetEntryRules.scopedCategories(allCategories, currentAccount.role, type)
@@ -542,14 +587,15 @@ fun FavoriteEditorDialog(
               Triple(TransactionType.TRANSFER, R.string.edit_type_transfer, canTransfer),
             )
             options.forEach { (optionType, labelRes, enabled) ->
-              val selected = type == optionType
+              val isSelected = type == optionType
               Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                   .weight(1f)
                   .height(40.dp)
                   .clip(tokens.chipShape)
-                  .background(if (selected) cs.primaryContainer else Color.Transparent)
+                  .background(if (isSelected) cs.primaryContainer else Color.Transparent)
+                  .semantics { selected = isSelected }
                   .clickable(enabled = enabled) {
                     type = optionType
                     transferError = false
@@ -563,10 +609,10 @@ fun FavoriteEditorDialog(
                 Text(
                   text = stringResource(labelRes),
                   style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                     color = when {
                       !enabled -> tokens.textTertiary.copy(alpha = 0.45f)
-                      selected -> cs.primary
+                      isSelected -> cs.primary
                       else -> tokens.textSecondary
                     },
                   ),

@@ -151,12 +151,12 @@ object WidgetSnapshotBuilder {
     }
 
     val compactNeedsText = if (hasNeeds) {
-      "Needs ${formatCompactDollars(snapshot.needsBalanceCents)}"
+      "Needs ${formatRoundedWholeDollars(snapshot.needsBalanceCents)}"
     } else {
       ""
     }
     val compactWantsText = if (hasWants) {
-      "Wants ${formatCompactDollars(snapshot.wantsBalanceCents)}"
+      "Wants ${formatRoundedWholeDollars(snapshot.wantsBalanceCents)}"
     } else {
       ""
     }
@@ -261,6 +261,14 @@ object WidgetSnapshotBuilder {
       isOverdue = daysDelta < 0L,
       isBnpl = isBnpl,
     )
+  }
+
+  internal fun formatRoundedWholeDollars(cents: Long): String {
+    val isNegative = cents < 0L
+    val absCents = if (cents == Long.MIN_VALUE) Long.MAX_VALUE else kotlin.math.abs(cents)
+    val roundedDollars = (absCents / 100L) + if (absCents % 100L >= 50L) 1L else 0L
+    val formatted = CurrencyFormatter.formatCad(roundedDollars * 100L).removeSuffix(".00")
+    return if (isNegative && roundedDollars > 0L) "-$formatted" else formatted
   }
 
   internal fun formatCompactDollars(cents: Long): String {

@@ -200,8 +200,8 @@ class SettingsToHomeFavoritesUiTest {
     }
     composeRule.waitForIdle()
 
-    // Confirm both favorites appear in Settings
-    composeRule.onNodeWithTag("settings_list").performScrollToIndex(4)
+    // Confirm both favorites appear in Settings once the Favorites accordion is expanded
+    composeRule.onNodeWithTag("favorites_header_toggle").performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithText("Morning Latte").assertIsDisplayed()
     composeRule.onNodeWithText("Transit Pass").assertIsDisplayed()

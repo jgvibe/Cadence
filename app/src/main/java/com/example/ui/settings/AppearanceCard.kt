@@ -1,7 +1,6 @@
 package com.example.ui.settings
 
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,22 +9,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -33,10 +26,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +54,8 @@ import com.example.ui.theme.SwatchViolet
 @Composable
 fun AppearanceSectionCard(
   settings: AppSettings,
+  expanded: Boolean,
+  onToggleExpand: () -> Unit,
   onSelectThemeMode: (ThemeMode) -> Unit,
   onSelectAccentPreset: (AccentPreset) -> Unit,
   onSelectCardStyle: (CardStyle) -> Unit,
@@ -74,145 +65,113 @@ fun AppearanceSectionCard(
   modifier: Modifier = Modifier,
 ) {
   val tokens = CadenceTheme.tokens
-  val cs = MaterialTheme.colorScheme
-  var expanded by remember { mutableStateOf(true) }
+  val themeLabel = stringResource(
+    when (settings.themeMode) {
+      ThemeMode.OLED_BLACK -> R.string.theme_oled_black
+      ThemeMode.SOFT_DARK -> R.string.theme_soft_dark
+      ThemeMode.LIGHT -> R.string.theme_light
+      ThemeMode.SYSTEM -> R.string.theme_system
+    },
+  )
+  val accentLabel = stringResource(
+    when (settings.accentPreset) {
+      AccentPreset.EMERALD -> R.string.accent_emerald
+      AccentPreset.CRIMSON -> R.string.accent_crimson
+      AccentPreset.CYAN -> R.string.accent_cyan
+      AccentPreset.VIOLET -> R.string.accent_violet
+      AccentPreset.AMBER -> R.string.accent_amber
+      AccentPreset.DYNAMIC_WALLPAPER -> R.string.accent_dynamic
+    },
+  )
+  val summaryText = stringResource(R.string.settings_summary_pair_format, themeLabel, accentLabel)
 
-  Surface(
-    shape = tokens.cardShape,
-    color = tokens.cardColor,
-    border = tokens.cardBorder(),
-    modifier = modifier
-      .fillMaxWidth()
-      .testTag("appearance_card"),
+  SettingsAccordionCard(
+    title = stringResource(R.string.settings_section_appearance),
+    summary = summaryText,
+    expanded = expanded,
+    onToggleExpand = onToggleExpand,
+    cardTestTag = "appearance_card",
+    headerTestTag = "appearance_header_toggle",
+    summaryTestTag = "appearance_summary",
+    iconVector = Icons.Outlined.Palette,
+    modifier = modifier,
   ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-      // Header row (collapsible)
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .clickable { expanded = !expanded }
-          .padding(horizontal = 16.dp, vertical = 14.dp)
-          .testTag("appearance_header_toggle"),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+    // Live preview strip sits strictly inside expanded body so collapsed row matches all other cards
+    AppearanceLivePreviewStrip()
+
+    // Theme Mode
+    AppearanceControlLabel(text = stringResource(R.string.appearance_theme_mode))
+    SegmentedOptionRow(
+      options = listOf(
+        ThemeMode.OLED_BLACK to stringResource(R.string.theme_oled_black),
+        ThemeMode.SOFT_DARK to stringResource(R.string.theme_soft_dark),
+        ThemeMode.LIGHT to stringResource(R.string.theme_light),
+        ThemeMode.SYSTEM to stringResource(R.string.theme_system),
+      ),
+      selected = settings.themeMode,
+      onSelect = onSelectThemeMode,
+      tagPrefix = "theme_mode",
+    )
+
+    // Accent Color Swatches
+    AppearanceControlLabel(text = stringResource(R.string.appearance_accent_color))
+    AccentSwatchRow(
+      selected = settings.accentPreset,
+      onSelect = onSelectAccentPreset,
+    )
+
+    // Card Style
+    AppearanceControlLabel(text = stringResource(R.string.appearance_card_style))
+    SegmentedOptionRow(
+      options = listOf(
+        CardStyle.MINIMAL to stringResource(R.string.card_style_minimal),
+        CardStyle.OUTLINED_ACCENT to stringResource(R.string.card_style_outlined_accent),
+        CardStyle.TONAL to stringResource(R.string.card_style_tonal),
+      ),
+      selected = settings.cardStyle,
+      onSelect = onSelectCardStyle,
+      tagPrefix = "card_style",
+    )
+
+    // Corner Style
+    AppearanceControlLabel(text = stringResource(R.string.appearance_corner_style))
+    SegmentedOptionRow(
+      options = listOf(
+        CornerStyle.SHARP to stringResource(R.string.corner_sharp),
+        CornerStyle.BALANCED to stringResource(R.string.corner_balanced),
+        CornerStyle.PILL to stringResource(R.string.corner_pill),
+      ),
+      selected = settings.cornerStyle,
+      onSelect = onSelectCornerStyle,
+      tagPrefix = "corner_style",
+    )
+
+    // Amount Readout Font
+    AppearanceControlLabel(text = stringResource(R.string.appearance_amount_font))
+    SegmentedOptionRow(
+      options = listOf(
+        AmountFontStyle.TABULAR_MONO to stringResource(R.string.font_tabular_mono),
+        AmountFontStyle.CLEAN_SANS to stringResource(R.string.font_clean_sans),
+      ),
+      selected = settings.amountFontStyle,
+      onSelect = onSelectAmountFontStyle,
+      tagPrefix = "amount_font",
+    )
+
+    // Reset Appearance button
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.End,
+    ) {
+      TextButton(
+        onClick = onResetAppearance,
+        modifier = Modifier.testTag("reset_appearance_button"),
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.Palette,
-            contentDescription = null,
-            tint = cs.primary,
-            modifier = Modifier.size(20.dp),
-          )
-          Text(
-            text = stringResource(R.string.settings_section_appearance),
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = cs.onSurface,
-          )
-        }
-        Icon(
-          imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-          contentDescription = stringResource(
-            if (expanded) R.string.cd_collapse_section else R.string.cd_expand_section,
-          ),
-          tint = tokens.textSecondary,
+        Text(
+          text = stringResource(R.string.appearance_reset),
+          style = MaterialTheme.typography.labelMedium,
+          color = tokens.textSecondary,
         )
-      }
-
-      // Always-visible compact live preview strip
-      AppearanceLivePreviewStrip(
-        modifier = Modifier.padding(horizontal = 16.dp),
-      )
-      Spacer(modifier = Modifier.height(12.dp))
-
-      AnimatedVisibility(visible = expanded) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 12.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
-
-          // Theme Mode
-          AppearanceControlLabel(text = stringResource(R.string.appearance_theme_mode))
-          SegmentedOptionRow(
-            options = listOf(
-              ThemeMode.OLED_BLACK to stringResource(R.string.theme_oled_black),
-              ThemeMode.SOFT_DARK to stringResource(R.string.theme_soft_dark),
-              ThemeMode.LIGHT to stringResource(R.string.theme_light),
-              ThemeMode.SYSTEM to stringResource(R.string.theme_system),
-            ),
-            selected = settings.themeMode,
-            onSelect = onSelectThemeMode,
-            tagPrefix = "theme_mode",
-          )
-
-          // Accent Color Swatches
-          AppearanceControlLabel(text = stringResource(R.string.appearance_accent_color))
-          AccentSwatchRow(
-            selected = settings.accentPreset,
-            onSelect = onSelectAccentPreset,
-          )
-
-          // Card Style
-          AppearanceControlLabel(text = stringResource(R.string.appearance_card_style))
-          SegmentedOptionRow(
-            options = listOf(
-              CardStyle.MINIMAL to stringResource(R.string.card_style_minimal),
-              CardStyle.OUTLINED_ACCENT to stringResource(R.string.card_style_outlined_accent),
-              CardStyle.TONAL to stringResource(R.string.card_style_tonal),
-            ),
-            selected = settings.cardStyle,
-            onSelect = onSelectCardStyle,
-            tagPrefix = "card_style",
-          )
-
-          // Corner Style
-          AppearanceControlLabel(text = stringResource(R.string.appearance_corner_style))
-          SegmentedOptionRow(
-            options = listOf(
-              CornerStyle.SHARP to stringResource(R.string.corner_sharp),
-              CornerStyle.BALANCED to stringResource(R.string.corner_balanced),
-              CornerStyle.PILL to stringResource(R.string.corner_pill),
-            ),
-            selected = settings.cornerStyle,
-            onSelect = onSelectCornerStyle,
-            tagPrefix = "corner_style",
-          )
-
-          // Amount Readout Font
-          AppearanceControlLabel(text = stringResource(R.string.appearance_amount_font))
-          SegmentedOptionRow(
-            options = listOf(
-              AmountFontStyle.TABULAR_MONO to stringResource(R.string.font_tabular_mono),
-              AmountFontStyle.CLEAN_SANS to stringResource(R.string.font_clean_sans),
-            ),
-            selected = settings.amountFontStyle,
-            onSelect = onSelectAmountFontStyle,
-            tagPrefix = "amount_font",
-          )
-
-          // Reset Appearance button
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
-          ) {
-            TextButton(
-              onClick = onResetAppearance,
-              modifier = Modifier.testTag("reset_appearance_button"),
-            ) {
-              Text(
-                text = stringResource(R.string.appearance_reset),
-                style = MaterialTheme.typography.labelMedium,
-                color = tokens.textSecondary,
-              )
-            }
-          }
-        }
       }
     }
   }

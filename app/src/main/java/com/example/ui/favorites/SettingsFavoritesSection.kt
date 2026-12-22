@@ -63,19 +63,17 @@ fun SettingsFavoritesSection(
   val accountsById = remember(accounts) { accounts.associateBy { it.id } }
   val categoriesById = remember(categories) { categories.associateBy { it.id } }
 
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     Row(
       modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        text = stringResource(R.string.settings_section_favorites).uppercase(),
-        style = MaterialTheme.typography.labelSmall.copy(
-          color = tokens.textTertiary,
-          fontWeight = FontWeight.SemiBold,
-        ),
-        modifier = Modifier.padding(start = 2.dp),
+        text = stringResource(R.string.settings_favorites_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = tokens.textTertiary,
+        modifier = Modifier.weight(1f),
       )
       TextButton(
         onClick = onAdd,
@@ -84,28 +82,27 @@ fun SettingsFavoritesSection(
       ) {
         Icon(Icons.Outlined.Add, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
         Spacer(modifier = Modifier.width(4.dp))
-        Text(stringResource(R.string.favorites_add_button), color = cs.primary)
+        Text(
+          text = stringResource(R.string.settings_add_favorite),
+          color = cs.primary,
+          maxLines = 1,
+          softWrap = false,
+        )
       }
     }
 
-    Text(
-      text = stringResource(R.string.settings_favorites_hint),
-      style = MaterialTheme.typography.bodySmall,
-      color = tokens.textTertiary,
-    )
-
     if (favorites.isEmpty()) {
       Surface(
-        shape = tokens.cardShape,
-        color = tokens.cardColor,
-        border = tokens.cardBorder(),
+        shape = tokens.smallShape,
+        color = cs.surfaceContainer,
+        border = tokens.chipBorder(selected = false),
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
           text = stringResource(R.string.settings_favorites_empty),
           style = MaterialTheme.typography.bodySmall,
           color = tokens.textSecondary,
-          modifier = Modifier.padding(16.dp),
+          modifier = Modifier.padding(14.dp),
         )
       }
     } else {
@@ -155,9 +152,9 @@ private fun SettingsFavoriteRow(
   }
 
   Surface(
-    shape = tokens.cardShape,
-    color = tokens.cardColor,
-    border = tokens.cardBorder(),
+    shape = tokens.smallShape,
+    color = cs.surfaceContainer,
+    border = tokens.chipBorder(selected = false),
     modifier = Modifier
       .fillMaxWidth()
       .testTag("settings_favorite_row_${favorite.id}"),

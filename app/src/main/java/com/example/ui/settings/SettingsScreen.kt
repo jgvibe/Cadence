@@ -5,6 +5,9 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,16 +29,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -56,17 +63,18 @@ import androidx.compose.material3.TimePickerDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.alerts.DmzAlertCalculator
@@ -94,6 +102,14 @@ import com.example.ui.favorites.SettingsFavoritesSection
 import com.example.ui.theme.CadenceTheme
 import com.example.util.CurrencyFormatter
 import kotlin.math.roundToInt
+
+private const val KEY_SECTION_APPEARANCE = "section_appearance"
+private const val KEY_SECTION_NAV_PILL = "section_nav_pill"
+private const val KEY_SECTION_BUDGET_ALERTS = "section_budget_alerts"
+private const val KEY_SECTION_ACCOUNTS_CATEGORIES = "section_accounts_categories"
+private const val KEY_SECTION_FAVORITES = "section_favorites"
+private const val KEY_SECTION_BACKUP_DATA = "section_backup_data"
+private fun categoryGroupKey(parentId: String): String = "cat_group_$parentId"
 
 @Composable
 fun SettingsScreen(
@@ -149,16 +165,73 @@ fun SettingsScreen(
 
   var resetStep by remember { mutableStateOf(0) } // 0 = hidden, 1 = first confirm, 2 = final confirm
 
-  val expandedSections = remember {
-    mutableStateMapOf(
-      SettingsManager.PARENT_NEEDS_ID to true,
-      SettingsManager.PARENT_WANTS_ID to false,
-      SettingsManager.PARENT_INCOME_ID to false,
-    )
+  // Hoisted screen-level accordion state: all top-level sections & nested category groups start collapsed
+  // and remain stable across LazyColumn scroll recycling, resetting to collapsed on every Settings entry.
+  var expandedKeys by remember { mutableStateOf(emptySet<String>()) }
+  fun toggleExpanded(key: String) {
+    expandedKeys = if (key in expandedKeys) expandedKeys - key else expandedKeys + key
   }
 
   val lastAccountBody = stringResource(R.string.settings_delete_last_account_body)
   val referencedAccountTemplate = stringResource(R.string.settings_delete_referenced_account_body)
+
+  val alertsStatusLabel = stringResource(
+    if (state.data.settings.dmzAlertsEnabled) R.string.settings_alerts_on else R.string.settings_alerts_off,
+  )
+  val budgetAlertsSummary = stringResource(
+    R.string.settings_summary_budget_alerts,
+    state.data.settings.wantsKeepPercent,
+    alertsStatusLabel,
+  )
+
+  val accountCount = state.data.accounts.size
+  val subcategoryCount = remember(state.data.categories) {
+    state.data.categories.count { it.parentId != null }
+  }
+  val accountsPart = if (accountCount == 1) {
+    stringResource(R.string.settings_count_account_singular)
+  } else {
+    stringResource(R.string.settings_count_accounts_plural, accountCount)
+  }
+  val categoriesPart = if (subcategoryCount == 1) {
+    stringResource(R.string.settings_count_category_singular)
+  } else {
+    stringResource(R.string.settings_count_categories_plural, subcategoryCount)
+  }
+  val accountsCategoriesSummary = stringResource(
+    R.string.settings_summary_pair_format,
+    accountsPart,
+    categoriesPart,
+  )
+
+  val sortedFavorites = remember(state.data.favorites) {
+    FavoritesManager.sortedFavorites(state.data)
+  }
+  val favoritesSummary = if (sortedFavorites.isEmpty()) {
+    stringResource(R.string.settings_summary_favorites_none)
+  } else {
+    stringResource(R.string.settings_summary_favorites_count, sortedFavorites.size)
+  }
+
+  val entriesCount = state.data.transactions.size
+  val entriesPart = if (entriesCount == 1) {
+    stringResource(R.string.history_summary_entry_singular)
+  } else {
+    stringResource(R.string.history_summary_entries_format, entriesCount)
+  }
+  val backupDataSummary = stringResource(
+    R.string.settings_summary_pair_format,
+    state.data.settings.activeMonthKey,
+    entriesPart,
+  )
+
+  val parentCategories = remember(state.data.categories) {
+    listOf(
+      SettingsManager.PARENT_NEEDS_ID,
+      SettingsManager.PARENT_WANTS_ID,
+      SettingsManager.PARENT_INCOME_ID,
+    ).mapNotNull { id -> state.data.categories.firstOrNull { it.id == id } }
+  }
 
   Box(
     modifier = modifier.fillMaxSize(),
@@ -202,14 +275,14 @@ fun SettingsScreen(
           .fillMaxWidth()
           .testTag("settings_list"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-
-      // 0. Appearance & Navigation Pill Sections
-      item {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        // 1. Appearance
+        item(key = KEY_SECTION_APPEARANCE) {
           AppearanceSectionCard(
             settings = state.data.settings,
+            expanded = KEY_SECTION_APPEARANCE in expandedKeys,
+            onToggleExpand = { toggleExpanded(KEY_SECTION_APPEARANCE) },
             onSelectThemeMode = onSelectThemeMode,
             onSelectAccentPreset = onSelectAccentPreset,
             onSelectCardStyle = onSelectCardStyle,
@@ -217,196 +290,177 @@ fun SettingsScreen(
             onSelectAmountFontStyle = onSelectAmountFontStyle,
             onResetAppearance = onResetAppearance,
           )
+        }
+
+        // 2. Navigation Pill
+        item(key = KEY_SECTION_NAV_PILL) {
           NavigationPillSectionCard(
             selectedMode = state.data.settings.navPillMode,
+            expanded = KEY_SECTION_NAV_PILL in expandedKeys,
+            onToggleExpand = { toggleExpanded(KEY_SECTION_NAV_PILL) },
             onSelectMode = onSelectNavPillMode,
           )
         }
-      }
 
-      // 1. Wants Keep Goal Card
-      item {
-        SectionHeader(text = stringResource(R.string.settings_section_keep_goal))
-        Spacer(modifier = Modifier.height(8.dp))
-        WantsKeepGoalCard(
-          state = state,
-          onPercentChange = onUpdateWantsKeepPercent,
-        )
-      }
-
-      // 1b. DMZ Alerts Section
-      item {
-        SectionHeader(text = stringResource(R.string.settings_section_dmz_alerts))
-        Spacer(modifier = Modifier.height(8.dp))
-        DmzAlertsSettingsCard(
-          settings = state.data.settings,
-          onToggleMaster = onUpdateDmzAlertsEnabled,
-          onToggleThreeDays = onUpdateDmzAlertThreeDaysBefore,
-          onToggleDayOf = onUpdateDmzAlertDayOf,
-          onSelectTime = onUpdateDmzAlertTime,
-          onPermissionDenied = onDmzAlertPermissionDenied,
-        )
-      }
-
-      // 2. Accounts Manager
-      item {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          SectionHeader(text = stringResource(R.string.settings_section_accounts))
-          TextButton(
-            onClick = { showAddAccountDialog = true },
-            modifier = Modifier.testTag("settings_add_account_button"),
+        // 3. Budget & Alerts
+        item(key = KEY_SECTION_BUDGET_ALERTS) {
+          SettingsAccordionCard(
+            title = stringResource(R.string.settings_section_budget_alerts),
+            summary = budgetAlertsSummary,
+            expanded = KEY_SECTION_BUDGET_ALERTS in expandedKeys,
+            onToggleExpand = { toggleExpanded(KEY_SECTION_BUDGET_ALERTS) },
+            cardTestTag = "budget_alerts_card",
+            headerTestTag = "budget_alerts_header_toggle",
+            summaryTestTag = "budget_alerts_summary",
+            iconVector = Icons.Outlined.Tune,
           ) {
-            Icon(Icons.Outlined.Add, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(stringResource(R.string.settings_add_account), color = cs.primary)
-          }
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          state.data.accounts.forEach { account ->
-            SettingsAccountRow(
-              account = account,
-              onEdit = { editingAccount = account },
-              onDelete = {
-                val refCount = SettingsManager.countTransactionsForAccount(state.data, account.id)
-                when {
-                  state.data.accounts.size <= 1 -> deleteAccountBlockedMessage = lastAccountBody
-                  refCount > 0 -> deleteAccountBlockedMessage = String.format(referencedAccountTemplate, refCount)
-                  else -> deletingAccount = account
-                }
-              },
+            WantsKeepGoalContent(
+              state = state,
+              onPercentChange = onUpdateWantsKeepPercent,
+            )
+
+            HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
+
+            DmzAlertsSettingsContent(
+              settings = state.data.settings,
+              onToggleMaster = onUpdateDmzAlertsEnabled,
+              onToggleThreeDays = onUpdateDmzAlertThreeDaysBefore,
+              onToggleDayOf = onUpdateDmzAlertDayOf,
+              onSelectTime = onUpdateDmzAlertTime,
+              onPermissionDenied = onDmzAlertPermissionDenied,
             )
           }
         }
-      }
 
-      // 3. Category Manager (locked to 3 fixed parents)
-      item {
-        SectionHeader(text = stringResource(R.string.settings_section_categories))
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-          text = stringResource(R.string.settings_categories_hint),
-          style = MaterialTheme.typography.bodySmall,
-          color = tokens.textTertiary,
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-
-        val parents = listOf(
-          SettingsManager.PARENT_NEEDS_ID,
-          SettingsManager.PARENT_WANTS_ID,
-          SettingsManager.PARENT_INCOME_ID,
-        ).mapNotNull { id -> state.data.categories.firstOrNull { it.id == id } }
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          parents.forEach { parent ->
-            val children = SettingsManager.sortSubcategories(
-              state.data.categories.filter { it.parentId == parent.id },
-            )
-            val isExpanded = expandedSections[parent.id] == true
-            CategoryGroupCard(
-              parent = parent,
-              children = children,
-              expanded = isExpanded,
-              onToggleExpand = { expandedSections[parent.id] = !isExpanded },
-              onAddChild = { addingSubcategoryParentId = parent.id },
-              onRenameChild = { renamingCategory = it },
-              onDeleteChild = { deletingCategory = it },
-            )
-          }
-        }
-      }
-
-      // 3b. Favorites Manager
-      item {
-        val sortedFavorites = remember(state.data.favorites) {
-          FavoritesManager.sortedFavorites(state.data)
-        }
-        SettingsFavoritesSection(
-          favorites = sortedFavorites,
-          accounts = state.data.accounts,
-          categories = state.data.categories,
-          onAdd = { showAddFavoriteDialog = true },
-          onEdit = { editingFavorite = it },
-          onMoveUp = { onMoveFavorite(it.id, -1) },
-          onMoveDown = { onMoveFavorite(it.id, +1) },
-          onDelete = { deletingFavorite = it },
-        )
-      }
-
-      // 4. Backup & Restore
-      item {
-        SectionHeader(text = stringResource(R.string.settings_section_backup))
-        Spacer(modifier = Modifier.height(8.dp))
-        Surface(
-          shape = tokens.cardShape,
-          color = tokens.cardColor,
-          border = tokens.cardBorder(),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        // 4. Accounts & Categories
+        item(key = KEY_SECTION_ACCOUNTS_CATEGORIES) {
+          SettingsAccordionCard(
+            title = stringResource(R.string.settings_section_accounts_categories),
+            summary = accountsCategoriesSummary,
+            expanded = KEY_SECTION_ACCOUNTS_CATEGORIES in expandedKeys,
+            onToggleExpand = { toggleExpanded(KEY_SECTION_ACCOUNTS_CATEGORIES) },
+            cardTestTag = "accounts_categories_card",
+            headerTestTag = "accounts_categories_header_toggle",
+            summaryTestTag = "accounts_categories_summary",
+            iconVector = Icons.Outlined.AccountBalanceWallet,
           ) {
-            Text(
-              text = stringResource(R.string.settings_backup_hint),
-              style = MaterialTheme.typography.bodySmall,
-              color = tokens.textSecondary,
-            )
+            // Accounts sub-section
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              OutlinedButton(
-                onClick = onExportBackup,
-                shape = tokens.buttonShape,
-                border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.55f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.primary),
-                modifier = Modifier
-                  .weight(1f)
-                  .height(48.dp)
-                  .testTag("export_backup_button"),
+              Text(
+                text = stringResource(R.string.settings_section_accounts),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = tokens.textSecondary,
+                modifier = Modifier.weight(1f),
+              )
+              TextButton(
+                onClick = { showAddAccountDialog = true },
+                modifier = Modifier.testTag("settings_add_account_button"),
               ) {
-                Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.size(17.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.settings_export_backup), style = MaterialTheme.typography.labelMedium)
+                Icon(Icons.Outlined.Add, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                  text = stringResource(R.string.settings_add_account),
+                  color = cs.primary,
+                  maxLines = 1,
+                  softWrap = false,
+                )
               }
+            }
 
-              OutlinedButton(
-                onClick = onImportBackup,
-                shape = tokens.buttonShape,
-                border = tokens.chipBorder(selected = false),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.onSurface),
-                modifier = Modifier
-                  .weight(1f)
-                  .height(48.dp)
-                  .testTag("import_backup_button"),
-              ) {
-                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(17.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.settings_import_backup), style = MaterialTheme.typography.labelMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              state.data.accounts.forEach { account ->
+                SettingsAccountRow(
+                  account = account,
+                  onEdit = { editingAccount = account },
+                  onDelete = {
+                    val refCount = SettingsManager.countTransactionsForAccount(state.data, account.id)
+                    when {
+                      state.data.accounts.size <= 1 -> deleteAccountBlockedMessage = lastAccountBody
+                      refCount > 0 -> deleteAccountBlockedMessage = String.format(referencedAccountTemplate, refCount)
+                      else -> deletingAccount = account
+                    }
+                  },
+                )
+              }
+            }
+
+            HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
+
+            // Categories sub-section
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                text = stringResource(R.string.settings_section_categories),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = tokens.textSecondary,
+              )
+              Text(
+                text = stringResource(R.string.settings_categories_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.textTertiary,
+              )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              parentCategories.forEach { parent ->
+                val children = SettingsManager.sortSubcategories(
+                  state.data.categories.filter { it.parentId == parent.id },
+                )
+                val groupKey = categoryGroupKey(parent.id)
+                val isGroupExpanded = groupKey in expandedKeys
+                CategoryGroupCard(
+                  parent = parent,
+                  children = children,
+                  expanded = isGroupExpanded,
+                  onToggleExpand = { toggleExpanded(groupKey) },
+                  onAddChild = { addingSubcategoryParentId = parent.id },
+                  onRenameChild = { renamingCategory = it },
+                  onDeleteChild = { deletingCategory = it },
+                )
               }
             }
           }
         }
-      }
 
-      // 5. App Data / Testing Section
-      item {
-        SectionHeader(text = stringResource(R.string.settings_section_app_data))
-        Spacer(modifier = Modifier.height(8.dp))
-        Surface(
-          shape = tokens.cardShape,
-          color = tokens.cardColor,
-          border = tokens.cardBorder(),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        // 5. Favorites
+        item(key = KEY_SECTION_FAVORITES) {
+          SettingsAccordionCard(
+            title = stringResource(R.string.settings_section_favorites),
+            summary = favoritesSummary,
+            expanded = KEY_SECTION_FAVORITES in expandedKeys,
+            onToggleExpand = { toggleExpanded(KEY_SECTION_FAVORITES) },
+            cardTestTag = "favorites_settings_card",
+            headerTestTag = "favorites_header_toggle",
+            summaryTestTag = "favorites_summary",
+            iconVector = Icons.Outlined.Star,
+          ) {
+            SettingsFavoritesSection(
+              favorites = sortedFavorites,
+              accounts = state.data.accounts,
+              categories = state.data.categories,
+              onAdd = { showAddFavoriteDialog = true },
+              onEdit = { editingFavorite = it },
+              onMoveUp = { onMoveFavorite(it.id, -1) },
+              onMoveDown = { onMoveFavorite(it.id, +1) },
+              onDelete = { deletingFavorite = it },
+            )
+          }
+        }
+
+        // 6. Backup & App Data
+        item(key = KEY_SECTION_BACKUP_DATA) {
+          SettingsAccordionCard(
+            title = stringResource(R.string.settings_section_backup_data),
+            summary = backupDataSummary,
+            expanded = KEY_SECTION_BACKUP_DATA in expandedKeys,
+            onToggleExpand = { toggleExpanded(KEY_SECTION_BACKUP_DATA) },
+            cardTestTag = "backup_data_card",
+            headerTestTag = "backup_data_header_toggle",
+            summaryTestTag = "backup_data_summary",
+            iconVector = Icons.Outlined.Storage,
           ) {
             Row(
               verticalAlignment = Alignment.CenterVertically,
@@ -427,6 +481,7 @@ fun SettingsScreen(
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
             ) {
               Text(
                 text = stringResource(R.string.settings_active_month_label),
@@ -442,6 +497,7 @@ fun SettingsScreen(
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
             ) {
               Text(
                 text = stringResource(R.string.settings_entries_count_label),
@@ -449,9 +505,62 @@ fun SettingsScreen(
                 color = tokens.textTertiary,
               )
               Text(
-                text = state.data.transactions.size.toString(),
+                text = entriesCount.toString(),
                 style = tokens.moneyBodyStyle.copy(color = tokens.textSecondary),
               )
+            }
+
+            Text(
+              text = stringResource(R.string.settings_backup_hint),
+              style = MaterialTheme.typography.bodySmall,
+              color = tokens.textTertiary,
+            )
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              OutlinedButton(
+                onClick = onExportBackup,
+                shape = tokens.buttonShape,
+                border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.55f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.primary),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .height(48.dp)
+                  .testTag("export_backup_button"),
+              ) {
+                Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = stringResource(R.string.settings_export_backup),
+                  style = MaterialTheme.typography.labelMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+
+              OutlinedButton(
+                onClick = onImportBackup,
+                shape = tokens.buttonShape,
+                border = tokens.chipBorder(selected = false),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = cs.onSurface),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .height(48.dp)
+                  .testTag("import_backup_button"),
+              ) {
+                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = stringResource(R.string.settings_import_backup),
+                  style = MaterialTheme.typography.labelMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
             }
 
             HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
@@ -467,7 +576,12 @@ fun SettingsScreen(
             ) {
               Icon(Icons.Outlined.CalendarMonth, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
               Spacer(modifier = Modifier.width(8.dp))
-              Text(stringResource(R.string.settings_preview_rollover), color = cs.onSurface)
+              Text(
+                text = stringResource(R.string.settings_preview_rollover),
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
             }
 
             OutlinedButton(
@@ -482,14 +596,17 @@ fun SettingsScreen(
             ) {
               Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(modifier = Modifier.width(8.dp))
-              Text(stringResource(R.string.settings_reset_all_button))
+              Text(
+                text = stringResource(R.string.settings_reset_all_button),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
             }
           }
         }
-      }
 
-      item { Spacer(modifier = Modifier.height(14.dp)) }
-    }
+        item(key = "settings_bottom_spacer") { Spacer(modifier = Modifier.height(14.dp)) }
+      }
     }
   }
 
@@ -720,19 +837,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SectionHeader(text: String) {
-  Text(
-    text = text.uppercase(),
-    style = MaterialTheme.typography.labelSmall.copy(
-      color = CadenceTheme.tokens.textTertiary,
-      fontWeight = FontWeight.SemiBold,
-    ),
-    modifier = Modifier.padding(start = 2.dp),
-  )
-}
-
-@Composable
-private fun WantsKeepGoalCard(
+private fun WantsKeepGoalContent(
   state: BudgetUiState.Main,
   onPercentChange: (Int) -> Unit,
 ) {
@@ -740,95 +845,94 @@ private fun WantsKeepGoalCard(
   val tokens = CadenceTheme.tokens
   val wantsCard = state.combinedWantsCard
 
-  Surface(
-    shape = tokens.cardShape,
-    color = tokens.cardColor,
-    border = tokens.cardBorder(),
+  Column(
     modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      if (wantsCard == null || wantsCard.wantsSummary == null) {
+    if (wantsCard == null || wantsCard.wantsSummary == null) {
+      Text(
+        text = stringResource(R.string.settings_keep_goal_no_wants),
+        style = MaterialTheme.typography.bodySmall,
+        color = tokens.textSecondary,
+      )
+    } else {
+      val summary = wantsCard.wantsSummary
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
         Text(
-          text = stringResource(R.string.settings_keep_goal_no_wants),
-          style = MaterialTheme.typography.bodySmall,
-          color = tokens.textSecondary,
+          text = stringResource(R.string.onboarding_step_2_title),
+          style = MaterialTheme.typography.titleSmall,
+          color = cs.onSurface,
+          modifier = Modifier.weight(1f),
         )
-      } else {
-        val summary = wantsCard.wantsSummary
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = stringResource(R.string.onboarding_step_2_title),
-            style = MaterialTheme.typography.titleSmall,
-            color = cs.onSurface,
-            modifier = Modifier.weight(1f),
-          )
-          Text(
-            text = "${state.data.settings.wantsKeepPercent}%",
-            style = tokens.moneyTitleStyle.copy(color = cs.primary),
-          )
-        }
-
-        Slider(
-          value = state.data.settings.wantsKeepPercent.toFloat(),
-          onValueChange = { onPercentChange(it.roundToInt()) },
-          valueRange = 0f..100f,
-          steps = 99,
-          colors = SliderDefaults.colors(
-            thumbColor = cs.primary,
-            activeTrackColor = cs.primary,
-            inactiveTrackColor = cs.surfaceContainerHigh,
-            activeTickColor = Color.Transparent,
-            inactiveTickColor = Color.Transparent,
-          ),
-          modifier = Modifier.testTag("settings_keep_goal_slider"),
-        )
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Text(
-            text = "Keep target: ${CurrencyFormatter.formatCad(summary.keepTargetCents)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = tokens.textSecondary,
-          )
-          Text(
-            text = if (summary.daysRemainingIncludingToday == 1) {
-              stringResource(R.string.home_day_left_singular_format, state.activeMonthName)
-            } else {
-              stringResource(
-                R.string.home_days_left_format,
-                summary.daysRemainingIncludingToday,
-                state.activeMonthName,
-              )
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = tokens.textTertiary,
-          )
-        }
-
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
-          text = stringResource(
-            R.string.wants_safe_to_spend_format,
-            CurrencyFormatter.formatCad(summary.dailyBudgetTodayCents),
-          ),
-          style = tokens.moneyBodyStyle.copy(color = cs.primary, fontWeight = FontWeight.SemiBold),
+          text = "${state.data.settings.wantsKeepPercent}%",
+          style = tokens.moneyTitleStyle.copy(color = cs.primary),
         )
       }
+
+      Slider(
+        value = state.data.settings.wantsKeepPercent.toFloat(),
+        onValueChange = { onPercentChange(it.roundToInt()) },
+        valueRange = 0f..100f,
+        steps = 99,
+        colors = SliderDefaults.colors(
+          thumbColor = cs.primary,
+          activeTrackColor = cs.primary,
+          inactiveTrackColor = cs.surfaceContainerHigh,
+          activeTickColor = Color.Transparent,
+          inactiveTickColor = Color.Transparent,
+        ),
+        modifier = Modifier.testTag("settings_keep_goal_slider"),
+      )
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = "Keep target: ${CurrencyFormatter.formatCad(summary.keepTargetCents)}",
+          style = MaterialTheme.typography.bodySmall,
+          color = tokens.textSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f, fill = false),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = if (summary.daysRemainingIncludingToday == 1) {
+            stringResource(R.string.home_day_left_singular_format, state.activeMonthName)
+          } else {
+            stringResource(
+              R.string.home_days_left_format,
+              summary.daysRemainingIncludingToday,
+              state.activeMonthName,
+            )
+          },
+          style = MaterialTheme.typography.bodySmall,
+          color = tokens.textTertiary,
+          maxLines = 1,
+        )
+      }
+
+      Text(
+        text = stringResource(
+          R.string.wants_safe_to_spend_format,
+          CurrencyFormatter.formatCad(summary.dailyBudgetTodayCents),
+        ),
+        style = tokens.moneyBodyStyle.copy(color = cs.primary, fontWeight = FontWeight.SemiBold),
+      )
     }
   }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DmzAlertsSettingsCard(
+private fun DmzAlertsSettingsContent(
   settings: com.example.model.AppSettings,
   onToggleMaster: (Boolean) -> Unit,
   onToggleThreeDays: (Boolean) -> Unit,
@@ -861,153 +965,148 @@ private fun DmzAlertsSettingsCard(
     uncheckedBorderColor = cs.outline,
   )
 
-  Surface(
-    shape = tokens.cardShape,
-    color = tokens.cardColor,
-    border = tokens.cardBorder(),
+  Column(
     modifier = Modifier
       .fillMaxWidth()
       .testTag("settings_dmz_alerts_card"),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
     ) {
       Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.weight(1f),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Row(
-          modifier = Modifier.weight(1f),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.NotificationsActive,
-            contentDescription = null,
-            tint = if (settings.dmzAlertsEnabled) cs.primary else tokens.textSecondary,
-            modifier = Modifier.size(20.dp),
-          )
-          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-              text = stringResource(R.string.settings_dmz_alerts_master),
-              style = MaterialTheme.typography.titleSmall,
-              color = cs.onSurface,
-            )
-            Text(
-              text = stringResource(R.string.settings_dmz_alerts_master_sub),
-              style = MaterialTheme.typography.bodySmall,
-              color = tokens.textTertiary,
-            )
-          }
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Switch(
-          checked = settings.dmzAlertsEnabled,
-          onCheckedChange = { enable ->
-            if (!enable) {
-              onToggleMaster(false)
-            } else if (
-              Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-              !DmzAlertScheduler.hasNotificationPermission(context)
-            ) {
-              notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else {
-              onToggleMaster(true)
-            }
-          },
-          colors = switchColors,
-          modifier = Modifier.testTag("dmz_alerts_master_switch"),
+        Icon(
+          imageVector = Icons.Outlined.NotificationsActive,
+          contentDescription = null,
+          tint = if (settings.dmzAlertsEnabled) cs.primary else tokens.textSecondary,
+          modifier = Modifier.size(20.dp),
         )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = stringResource(R.string.settings_dmz_alerts_master),
+            style = MaterialTheme.typography.titleSmall,
+            color = cs.onSurface,
+          )
+          Text(
+            text = stringResource(R.string.settings_dmz_alerts_master_sub),
+            style = MaterialTheme.typography.bodySmall,
+            color = tokens.textTertiary,
+          )
+        }
       }
+      Spacer(modifier = Modifier.width(8.dp))
+      Switch(
+        checked = settings.dmzAlertsEnabled,
+        onCheckedChange = { enable ->
+          if (!enable) {
+            onToggleMaster(false)
+          } else if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !DmzAlertScheduler.hasNotificationPermission(context)
+          ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+          } else {
+            onToggleMaster(true)
+          }
+        },
+        colors = switchColors,
+        modifier = Modifier.testTag("dmz_alerts_master_switch"),
+      )
+    }
 
-      AnimatedVisibility(visible = settings.dmzAlertsEnabled) {
-        Column(
+    AnimatedVisibility(visible = settings.dmzAlertsEnabled) {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
+
+        Row(
           modifier = Modifier.fillMaxWidth(),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
+          Text(
+            text = stringResource(R.string.settings_dmz_alerts_three_days),
+            style = MaterialTheme.typography.bodyMedium,
+            color = cs.onSurface,
+            modifier = Modifier.weight(1f),
+          )
+          Switch(
+            checked = settings.dmzAlertThreeDaysBefore,
+            onCheckedChange = onToggleThreeDays,
+            colors = switchColors,
+            modifier = Modifier.testTag("dmz_alerts_three_days_switch"),
+          )
+        }
 
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = stringResource(R.string.settings_dmz_alerts_day_of),
+            style = MaterialTheme.typography.bodyMedium,
+            color = cs.onSurface,
+            modifier = Modifier.weight(1f),
+          )
+          Switch(
+            checked = settings.dmzAlertDayOf,
+            onCheckedChange = onToggleDayOf,
+            colors = switchColors,
+            modifier = Modifier.testTag("dmz_alerts_day_of_switch"),
+          )
+        }
+
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clickable { showTimePicker = true }
+            .padding(vertical = 8.dp)
+            .testTag("dmz_alerts_time_row"),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
           Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
           ) {
+            Icon(
+              imageVector = Icons.Outlined.AccessTime,
+              contentDescription = null,
+              tint = tokens.textSecondary,
+              modifier = Modifier.size(18.dp),
+            )
             Text(
-              text = stringResource(R.string.settings_dmz_alerts_three_days),
+              text = stringResource(R.string.settings_dmz_alerts_time_label),
               style = MaterialTheme.typography.bodyMedium,
               color = cs.onSurface,
             )
-            Switch(
-              checked = settings.dmzAlertThreeDaysBefore,
-              onCheckedChange = onToggleThreeDays,
-              colors = switchColors,
-              modifier = Modifier.testTag("dmz_alerts_three_days_switch"),
-            )
           }
-
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+          Surface(
+            shape = tokens.chipShape,
+            color = cs.primaryContainer,
+            border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.45f)),
           ) {
             Text(
-              text = stringResource(R.string.settings_dmz_alerts_day_of),
-              style = MaterialTheme.typography.bodyMedium,
-              color = cs.onSurface,
+              text = DmzAlertCalculator.formatAlertTime(settings.dmzAlertHour, settings.dmzAlertMinute),
+              style = tokens.moneyBodyStyle.copy(
+                color = cs.primary,
+                fontWeight = FontWeight.SemiBold,
+              ),
+              modifier = Modifier
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .testTag("dmz_alerts_time_value"),
             )
-            Switch(
-              checked = settings.dmzAlertDayOf,
-              onCheckedChange = onToggleDayOf,
-              colors = switchColors,
-              modifier = Modifier.testTag("dmz_alerts_day_of_switch"),
-            )
-          }
-
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .clickable { showTimePicker = true }
-              .padding(vertical = 8.dp)
-              .testTag("dmz_alerts_time_row"),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Outlined.AccessTime,
-                contentDescription = null,
-                tint = tokens.textSecondary,
-                modifier = Modifier.size(18.dp),
-              )
-              Text(
-                text = stringResource(R.string.settings_dmz_alerts_time_label),
-                style = MaterialTheme.typography.bodyMedium,
-                color = cs.onSurface,
-              )
-            }
-            Surface(
-              shape = tokens.chipShape,
-              color = cs.primaryContainer,
-              border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.45f)),
-            ) {
-              Text(
-                text = DmzAlertCalculator.formatAlertTime(settings.dmzAlertHour, settings.dmzAlertMinute),
-                style = tokens.moneyBodyStyle.copy(
-                  color = cs.primary,
-                  fontWeight = FontWeight.SemiBold,
-                ),
-                modifier = Modifier
-                  .padding(horizontal = 12.dp, vertical = 6.dp)
-                  .testTag("dmz_alerts_time_value"),
-              )
-            }
           }
         }
       }
@@ -1083,15 +1182,15 @@ private fun SettingsAccountRow(
     AccountRole.OTHER -> tokens.otherBg to tokens.otherFg
   }
   Surface(
-    shape = tokens.cardShape,
-    color = tokens.cardColor,
-    border = tokens.cardBorder(),
+    shape = tokens.smallShape,
+    color = cs.surfaceContainer,
+    border = tokens.chipBorder(selected = false),
     modifier = Modifier.fillMaxWidth(),
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -1107,6 +1206,9 @@ private fun SettingsAccountRow(
             text = account.name,
             style = MaterialTheme.typography.titleSmall,
             color = cs.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
           )
           Surface(
             shape = RoundedCornerShape(6.dp),
@@ -1118,6 +1220,8 @@ private fun SettingsAccountRow(
                 color = roleFg,
                 fontWeight = FontWeight.Bold,
               ),
+              maxLines = 1,
+              softWrap = false,
               modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             )
           }
@@ -1162,30 +1266,42 @@ private fun CategoryGroupCard(
 ) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
+  val chevronRotation by animateFloatAsState(
+    targetValue = if (expanded) 180f else 0f,
+    animationSpec = tween(durationMillis = 180),
+    label = "category_group_chevron_${parent.id}",
+  )
 
   Surface(
-    shape = tokens.cardShape,
-    color = tokens.cardColor,
-    border = tokens.cardBorder(),
-    modifier = Modifier.fillMaxWidth(),
+    shape = tokens.smallShape,
+    color = cs.surfaceContainer,
+    border = tokens.chipBorder(selected = false),
+    modifier = Modifier
+      .fillMaxWidth()
+      .animateContentSize(),
   ) {
     Column(modifier = Modifier.fillMaxWidth()) {
       Row(
         modifier = Modifier
           .fillMaxWidth()
+          .defaultMinSize(minHeight = 48.dp)
           .clickable(onClick = onToggleExpand)
-          .padding(horizontal = 16.dp, vertical = 14.dp),
+          .padding(horizontal = 12.dp, vertical = 12.dp)
+          .testTag("cat_group_toggle_${parent.id}"),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.weight(1f),
         ) {
           Text(
             text = parent.name,
             style = MaterialTheme.typography.titleSmall,
             color = cs.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
           Text(
             text = "${children.size}",
@@ -1194,11 +1310,14 @@ private fun CategoryGroupCard(
           )
         }
         Icon(
-          imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+          imageVector = Icons.Outlined.ExpandMore,
           contentDescription = stringResource(
             if (expanded) R.string.cd_collapse_section else R.string.cd_expand_section,
           ),
           tint = tokens.textSecondary,
+          modifier = Modifier
+            .size(20.dp)
+            .rotate(chevronRotation),
         )
       }
 
@@ -1206,7 +1325,7 @@ private fun CategoryGroupCard(
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 6.dp, bottom = 10.dp),
+            .padding(start = 12.dp, end = 4.dp, bottom = 8.dp),
         ) {
           HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
           children.forEach { child ->
@@ -1221,6 +1340,8 @@ private fun CategoryGroupCard(
                 text = child.name,
                 style = MaterialTheme.typography.bodyMedium,
                 color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
               )
               Row(verticalAlignment = Alignment.CenterVertically) {

@@ -531,4 +531,20 @@
     <string name="nav_pill_mode_title_only">Title Only</string>
     <string name="nav_pill_mode_icon_and_title">Icon + Title</string>
     <string name="nav_pill_mode_legacy_dots">Legacy Dots</string>
+
+    <!-- Consolidated Settings Accordions -->
+    <string name="settings_section_budget_alerts">Budget &amp; Alerts</string>
+    <string name="settings_section_accounts_categories">Accounts &amp; Categories</string>
+    <string name="settings_section_backup_data">Backup &amp; App Data</string>
+    <string name="settings_summary_budget_alerts">Keep %1$d%% · Alerts %2$s</string>
+    <string name="settings_alerts_on">On</string>
+    <string name="settings_alerts_off">Off</string>
+    <string name="settings_summary_pair_format">%1$s · %2$s</string>
+    <string name="settings_count_account_singular">1 account</string>
+    <string name="settings_count_accounts_plural">%1$d accounts</string>
+    <string name="settings_count_category_singular">1 category</string>
+    <string name="settings_count_categories_plural">%1$d categories</string>
+    <string name="settings_summary_favorites_count">%1$d saved</string>
+    <string name="settings_summary_favorites_none">None</string>
+    <string name="settings_add_favorite">Add Favorite</string>
 </resources>

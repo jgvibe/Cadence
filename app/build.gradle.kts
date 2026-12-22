@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.cadence.mxbqkp"
     minSdk = 26
     targetSdk = 37
-    versionCode = 18
-    versionName = "18.0"
+    versionCode = 19
+    versionName = "19.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

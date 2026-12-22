@@ -402,8 +402,8 @@
     <string name="cd_open_recurring_wizard">Add recurring bill or BNPL</string>
 
     <!-- Recurring Setup Wizard -->
-    <string name="wizard_header_title">The Wizard</string>
-    <string name="wizard_header_subtitle">Use magic on Bills or BNPLs!</string>
+    <string name="wizard_header_title">Wizard\'s Lair</string>
+    <string name="wizard_header_subtitle">Stage a Bill, or work magic on a BNPL</string>
     <string name="wizard_step_format">Step %1$d of 4</string>
     <string name="wizard_step1_title">Bill or BNPL?</string>
     <string name="wizard_type_bill">Bill</string>
@@ -432,16 +432,16 @@
     <string name="wizard_next_due_label">Next Due Date</string>
     <string name="wizard_schedule_preview">Schedule Preview</string>
     <string name="wizard_bill_ongoing_footer">Repeats %1$s · Ongoing</string>
-    <string name="wizard_step4_title">Account &amp; DMZ</string>
     <string name="wizard_account_label">Account</string>
     <string name="wizard_category_label">Category</string>
     <string name="wizard_bnpl_mode_label">First Payment</string>
     <string name="wizard_bnpl_pay_first">Pay #1 now &amp; stage rest in DMZ</string>
     <string name="wizard_bnpl_straight">Send straight to DMZ</string>
-    <string name="wizard_next">Next</string>
+    <string name="wizard_cta_choose_target">Choose Target</string>
+    <string name="wizard_cta_meditate">Meditate</string>
+    <string name="wizard_cta_channel">Channel</string>
+    <string name="wizard_cta_cast_spell">Cast Spell</string>
     <string name="wizard_back">Back</string>
-    <string name="wizard_save_bill">Stage in The DMZ</string>
-    <string name="wizard_save_bnpl">Confirm &amp; Save</string>
 
     <!-- DMZ Pay, Edit & Delete Sheets -->
     <string name="dmz_pay_sheet_title">Pay &amp; Log</string>

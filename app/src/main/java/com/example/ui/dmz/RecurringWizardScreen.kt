@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -47,6 +49,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -117,7 +120,12 @@ fun RecurringWizardOverlay(
   val tokens = CadenceTheme.tokens
 
   val today = remember { LocalDate.now() }
+  val totalSteps = WIZARD_TOTAL_STEPS
   var step by remember { mutableIntStateOf(1) }
+  val bodyScrollState = rememberScrollState()
+  LaunchedEffect(step) {
+    bodyScrollState.scrollTo(0)
+  }
 
   // Step 1
   var itemType by remember { mutableStateOf(DmzItemType.BNPL) }
@@ -304,15 +312,24 @@ fun RecurringWizardOverlay(
 
       Spacer(modifier = Modifier.height(14.dp))
 
-      // Scrollable step body
-      Column(
+      // Scrollable step body with flexible lower open space for The Lair ASCII cave
+      BoxWithConstraints(
         modifier = Modifier
           .weight(1f)
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+          .fillMaxWidth(),
       ) {
-        when (step) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(bodyScrollState)
+            .heightIn(min = maxHeight),
+          verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+          ) {
+            when (step) {
           1 -> {
             Text(
               text = stringResource(R.string.wizard_step1_title),
@@ -902,12 +919,6 @@ fun RecurringWizardOverlay(
           }
 
           4 -> {
-            Text(
-              text = stringResource(R.string.wizard_step4_title),
-              style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-              color = cs.onBackground,
-            )
-
             // Summary Card
             val split = if (itemType == DmzItemType.BNPL) {
               DmzEngine.splitBnplAmount(parsedAmountCents, parsedPaymentCount.coerceAtLeast(1))
@@ -1053,6 +1064,12 @@ fun RecurringWizardOverlay(
               }
             }
           }
+            }
+          }
+
+          WizardLairArt(
+            modifier = Modifier.padding(top = 20.dp, bottom = 4.dp),
+          )
         }
       }
 
@@ -1076,9 +1093,10 @@ fun RecurringWizardOverlay(
             Text(stringResource(R.string.wizard_back), color = cs.onSurface)
           }
         }
+        val isFinalStep = step >= totalSteps
         Button(
           onClick = {
-            if (step < 4) {
+            if (!isFinalStep) {
               step += 1
             } else {
               val submissionDate = DmzWizardRules.effectiveFirstDueDate(scheduleState, itemType, today)
@@ -1109,14 +1127,10 @@ fun RecurringWizardOverlay(
           modifier = Modifier
             .weight(if (step > 1) 1.6f else 1f)
             .height(52.dp)
-            .testTag(if (step < 4) "wizard_next_button" else "wizard_save_button"),
+            .testTag(if (!isFinalStep) "wizard_next_button" else "wizard_save_button"),
         ) {
           Text(
-            text = when {
-              step < 4 -> stringResource(R.string.wizard_next)
-              itemType == DmzItemType.BILL -> stringResource(R.string.wizard_save_bill)
-              else -> stringResource(R.string.wizard_save_bnpl)
-            },
+            text = stringResource(wizardPrimaryCtaResId(step = step, totalSteps = totalSteps)),
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
           )
         }
@@ -1160,6 +1174,25 @@ fun RecurringWizardOverlay(
       onDismiss = { showCategorySheet = false },
     )
   }
+}
+
+private const val WIZARD_TOTAL_STEPS = 4
+
+private val WIZARD_PRE_CAST_CTA_RES_IDS = listOf(
+  R.string.wizard_cta_choose_target,
+  R.string.wizard_cta_meditate,
+  R.string.wizard_cta_channel,
+)
+
+/**
+ * Resolves the primary bottom CTA label dynamically for any wizard step count:
+ * the final confirmation step always uses "Cast Spell", while earlier steps pull
+ * in order from the pre-cast progression ("Choose Target", "Meditate", "Channel").
+ */
+internal fun wizardPrimaryCtaResId(step: Int, totalSteps: Int): Int {
+  if (step >= totalSteps) return R.string.wizard_cta_cast_spell
+  val preCastIndex = (step - 1).coerceIn(0, WIZARD_PRE_CAST_CTA_RES_IDS.lastIndex)
+  return WIZARD_PRE_CAST_CTA_RES_IDS[preCastIndex]
 }
 
 private fun resolvedCatId(scoped: List<Category>, candidate: String?): String? =

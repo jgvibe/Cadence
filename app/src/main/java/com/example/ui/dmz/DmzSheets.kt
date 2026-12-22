@@ -23,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -498,105 +497,6 @@ fun DmzEditItemSheet(
               style = MaterialTheme.typography.bodySmall,
               color = tokens.statusRed,
             )
-          } else if (derivedBnpl != null && derivedBnpl.baseAmountCents > 0L) {
-            Surface(
-              shape = tokens.smallShape,
-              color = cs.surfaceContainer,
-              border = tokens.cardBorder(),
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("dmz_edit_derived_preview"),
-            ) {
-              Column(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.Outlined.Lock,
-                    contentDescription = null,
-                    tint = tokens.textTertiary,
-                    modifier = Modifier.size(13.dp),
-                  )
-                  Text(
-                    text = stringResource(R.string.dmz_edit_derived_heading),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                      color = tokens.textSecondary,
-                      fontWeight = FontWeight.Medium,
-                    ),
-                  )
-                }
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                  Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                  ) {
-                    Text(
-                      text = stringResource(R.string.dmz_edit_base_amount_label),
-                      style = MaterialTheme.typography.labelSmall,
-                      color = tokens.textTertiary,
-                    )
-                    Text(
-                      text = CurrencyFormatter.formatCad(derivedBnpl.baseAmountCents),
-                      style = tokens.moneyBodyStyle.copy(
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = cs.onSurface,
-                        fontFeatureSettings = "tnum",
-                      ),
-                      modifier = Modifier.testTag("dmz_edit_derived_base_amount"),
-                    )
-                  }
-                  Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                  ) {
-                    val dueLabel = if (derivedBnpl.effectiveStackedCount > 1) {
-                      "${stringResource(R.string.dmz_edit_current_due_label)} (${derivedBnpl.effectiveStackedCount}x)"
-                    } else {
-                      stringResource(R.string.dmz_edit_current_due_label)
-                    }
-                    Text(
-                      text = dueLabel,
-                      style = MaterialTheme.typography.labelSmall,
-                      color = tokens.textTertiary,
-                    )
-                    Text(
-                      text = CurrencyFormatter.formatCad(derivedBnpl.currentDueAmountCents),
-                      style = tokens.moneyBodyStyle.copy(
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = cs.primary,
-                        fontFeatureSettings = "tnum",
-                      ),
-                      modifier = Modifier.testTag("dmz_edit_derived_current_due"),
-                    )
-                  }
-                }
-                if (parsedRemCount > 1 && derivedBnpl.remainderCents > 0L) {
-                  Text(
-                    text = stringResource(
-                      R.string.dmz_edit_final_payment_format,
-                      CurrencyFormatter.formatCad(derivedBnpl.finalAmountCents),
-                      CurrencyFormatter.formatCad(parsedRemTotal),
-                    ),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                      color = tokens.textSecondary,
-                      fontFeatureSettings = "tnum",
-                    ),
-                    modifier = Modifier.testTag("dmz_edit_derived_final_note"),
-                  )
-                }
-              }
-            }
           }
         } else {
           OutlinedTextField(

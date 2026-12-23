@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "Cadence"
 
 include(":app")
+include(":island-sdk")

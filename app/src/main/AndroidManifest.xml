@@ -86,6 +86,22 @@
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+        <service
+            android:name=".island.CadenceIslandService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.sameerasw.island.PROVIDER" />
+            </intent-filter>
+            <meta-data
+                android:name="com.sameerasw.island.provider.label"
+                android:value="Cadence" />
+            <meta-data
+                android:name="com.sameerasw.island.provider.description"
+                android:value="Cadence Brief integration" />
+            <meta-data
+                android:name="com.sameerasw.island.provider.priority"
+                android:value="58" />
+        </service>
     </application>
 
 </manifest>

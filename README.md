@@ -20,7 +20,7 @@ Personal Android expense-tracking app built in Google AI Studio
 
 #### <ins>App Cycle Plan</ins>
 
-**Phase 1 (Current)**
+**Phase 1**
 - [x] Core app, "The DMZ" ledger, and Tallies tracker built & running
 - [x] Realign versioning from v6.0 back to v1.6 to establish ghetto version control system 
 - [X] UI Polish + audit of superfluous code
@@ -29,7 +29,7 @@ Personal Android expense-tracking app built in Google AI Studio
 - [ ] ~~Use Case Audit "do I need this to do more?"~~
 - [x] last adjustments before 2.0 release
 
-**Phase 2 (v2.0)** 
+**Phase 2 (v2.0) (Current) ** 
 - [x] App version now v2.0
 - [x] Phase Goal: Integration with Island (specifically Brief) of Essentials through island sdk (sameerasw/essentials)
 - [x] Parity with Minus

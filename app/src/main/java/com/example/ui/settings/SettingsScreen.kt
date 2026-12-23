@@ -274,65 +274,35 @@ fun SettingsScreen(
           .weight(1f)
           .fillMaxWidth()
           .testTag("settings_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 48.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        // 1. Appearance
-        item(key = KEY_SECTION_APPEARANCE) {
-          AppearanceSectionCard(
-            settings = state.data.settings,
-            expanded = KEY_SECTION_APPEARANCE in expandedKeys,
-            onToggleExpand = { toggleExpanded(KEY_SECTION_APPEARANCE) },
-            onSelectThemeMode = onSelectThemeMode,
-            onSelectAccentPreset = onSelectAccentPreset,
-            onSelectCardStyle = onSelectCardStyle,
-            onSelectCornerStyle = onSelectCornerStyle,
-            onSelectAmountFontStyle = onSelectAmountFontStyle,
-            onResetAppearance = onResetAppearance,
-          )
-        }
-
-        // 2. Navigation Pill
-        item(key = KEY_SECTION_NAV_PILL) {
-          NavigationPillSectionCard(
-            selectedMode = state.data.settings.navPillMode,
-            expanded = KEY_SECTION_NAV_PILL in expandedKeys,
-            onToggleExpand = { toggleExpanded(KEY_SECTION_NAV_PILL) },
-            onSelectMode = onSelectNavPillMode,
-          )
-        }
-
-        // 3. Budget & Alerts
-        item(key = KEY_SECTION_BUDGET_ALERTS) {
+        // 1. Favorites
+        item(key = KEY_SECTION_FAVORITES) {
           SettingsAccordionCard(
-            title = stringResource(R.string.settings_section_budget_alerts),
-            summary = budgetAlertsSummary,
-            expanded = KEY_SECTION_BUDGET_ALERTS in expandedKeys,
-            onToggleExpand = { toggleExpanded(KEY_SECTION_BUDGET_ALERTS) },
-            cardTestTag = "budget_alerts_card",
-            headerTestTag = "budget_alerts_header_toggle",
-            summaryTestTag = "budget_alerts_summary",
-            iconVector = Icons.Outlined.Tune,
+            title = stringResource(R.string.settings_section_favorites),
+            summary = favoritesSummary,
+            expanded = KEY_SECTION_FAVORITES in expandedKeys,
+            onToggleExpand = { toggleExpanded(KEY_SECTION_FAVORITES) },
+            cardTestTag = "favorites_settings_card",
+            headerTestTag = "favorites_header_toggle",
+            summaryTestTag = "favorites_summary",
+            iconVector = Icons.Outlined.Star,
           ) {
-            WantsKeepGoalContent(
-              state = state,
-              onPercentChange = onUpdateWantsKeepPercent,
-            )
-
-            HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
-
-            DmzAlertsSettingsContent(
-              settings = state.data.settings,
-              onToggleMaster = onUpdateDmzAlertsEnabled,
-              onToggleThreeDays = onUpdateDmzAlertThreeDaysBefore,
-              onToggleDayOf = onUpdateDmzAlertDayOf,
-              onSelectTime = onUpdateDmzAlertTime,
-              onPermissionDenied = onDmzAlertPermissionDenied,
+            SettingsFavoritesSection(
+              favorites = sortedFavorites,
+              accounts = state.data.accounts,
+              categories = state.data.categories,
+              onAdd = { showAddFavoriteDialog = true },
+              onEdit = { editingFavorite = it },
+              onMoveUp = { onMoveFavorite(it.id, -1) },
+              onMoveDown = { onMoveFavorite(it.id, +1) },
+              onDelete = { deletingFavorite = it },
             )
           }
         }
 
-        // 4. Accounts & Categories
+        // 2. Accounts & Categories
         item(key = KEY_SECTION_ACCOUNTS_CATEGORIES) {
           SettingsAccordionCard(
             title = stringResource(R.string.settings_section_accounts_categories),
@@ -425,29 +395,59 @@ fun SettingsScreen(
           }
         }
 
-        // 5. Favorites
-        item(key = KEY_SECTION_FAVORITES) {
+        // 3. Budget & Alerts
+        item(key = KEY_SECTION_BUDGET_ALERTS) {
           SettingsAccordionCard(
-            title = stringResource(R.string.settings_section_favorites),
-            summary = favoritesSummary,
-            expanded = KEY_SECTION_FAVORITES in expandedKeys,
-            onToggleExpand = { toggleExpanded(KEY_SECTION_FAVORITES) },
-            cardTestTag = "favorites_settings_card",
-            headerTestTag = "favorites_header_toggle",
-            summaryTestTag = "favorites_summary",
-            iconVector = Icons.Outlined.Star,
+            title = stringResource(R.string.settings_section_budget_alerts),
+            summary = budgetAlertsSummary,
+            expanded = KEY_SECTION_BUDGET_ALERTS in expandedKeys,
+            onToggleExpand = { toggleExpanded(KEY_SECTION_BUDGET_ALERTS) },
+            cardTestTag = "budget_alerts_card",
+            headerTestTag = "budget_alerts_header_toggle",
+            summaryTestTag = "budget_alerts_summary",
+            iconVector = Icons.Outlined.Tune,
           ) {
-            SettingsFavoritesSection(
-              favorites = sortedFavorites,
-              accounts = state.data.accounts,
-              categories = state.data.categories,
-              onAdd = { showAddFavoriteDialog = true },
-              onEdit = { editingFavorite = it },
-              onMoveUp = { onMoveFavorite(it.id, -1) },
-              onMoveDown = { onMoveFavorite(it.id, +1) },
-              onDelete = { deletingFavorite = it },
+            WantsKeepGoalContent(
+              state = state,
+              onPercentChange = onUpdateWantsKeepPercent,
+            )
+
+            HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
+
+            DmzAlertsSettingsContent(
+              settings = state.data.settings,
+              onToggleMaster = onUpdateDmzAlertsEnabled,
+              onToggleThreeDays = onUpdateDmzAlertThreeDaysBefore,
+              onToggleDayOf = onUpdateDmzAlertDayOf,
+              onSelectTime = onUpdateDmzAlertTime,
+              onPermissionDenied = onDmzAlertPermissionDenied,
             )
           }
+        }
+
+        // 4. Navigation Pill
+        item(key = KEY_SECTION_NAV_PILL) {
+          NavigationPillSectionCard(
+            selectedMode = state.data.settings.navPillMode,
+            expanded = KEY_SECTION_NAV_PILL in expandedKeys,
+            onToggleExpand = { toggleExpanded(KEY_SECTION_NAV_PILL) },
+            onSelectMode = onSelectNavPillMode,
+          )
+        }
+
+        // 5. Appearance
+        item(key = KEY_SECTION_APPEARANCE) {
+          AppearanceSectionCard(
+            settings = state.data.settings,
+            expanded = KEY_SECTION_APPEARANCE in expandedKeys,
+            onToggleExpand = { toggleExpanded(KEY_SECTION_APPEARANCE) },
+            onSelectThemeMode = onSelectThemeMode,
+            onSelectAccentPreset = onSelectAccentPreset,
+            onSelectCardStyle = onSelectCardStyle,
+            onSelectCornerStyle = onSelectCornerStyle,
+            onSelectAmountFontStyle = onSelectAmountFontStyle,
+            onResetAppearance = onResetAppearance,
+          )
         }
 
         // 6. Backup & App Data
@@ -604,8 +604,6 @@ fun SettingsScreen(
             }
           }
         }
-
-        item(key = "settings_bottom_spacer") { Spacer(modifier = Modifier.height(14.dp)) }
       }
     }
   }

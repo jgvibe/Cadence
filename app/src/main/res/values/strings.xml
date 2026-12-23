@@ -383,6 +383,13 @@
     <string name="widget_tally_description">Isolated DMZ monthly USD tally with +$1, +$5, +$10 quick buttons, custom entry, and undo.</string>
     <string name="widget_tally_badge_usd">DMZ · USD</string>
     <string name="widget_tally_ready_to_log">ready to log</string>
+    <string name="widget_analytics_label">Cadence Analytics</string>
+    <string name="widget_analytics_description">Monthly spend pace, DMZ committed share, Tallies velocity, and largest expense at a glance.</string>
+    <string name="widget_analytics_header">CADENCE · ANALYTICS</string>
+    <string name="widget_analytics_row_pace">PACE</string>
+    <string name="widget_analytics_row_dmz">DMZ</string>
+    <string name="widget_analytics_row_tally">TALLY</string>
+    <string name="widget_analytics_row_top">TOP</string>
 
     <!-- The DMZ (Staged Recurring Payments & BNPL) -->
     <string name="nav_dmz">The DMZ</string>

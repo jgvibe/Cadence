@@ -327,172 +327,185 @@ private fun CadenceApp(
         }
       }
 
-      val showPageDots = !uiState.isSettingsOpen &&
-        !uiState.isRecurringWizardOpen &&
-        !homeSheetOpen &&
-        !historySheetOpen &&
-        !dmzSheetOpen &&
-        uiState.editingTransaction == null
+      val showNavPill = !uiState.isRecurringWizardOpen &&
+        (uiState.isSettingsOpen || (
+          !homeSheetOpen &&
+            !historySheetOpen &&
+            !dmzSheetOpen &&
+            uiState.editingTransaction == null
+          ))
 
       Box(
         modifier = Modifier
           .fillMaxSize()
           .background(cs.background),
       ) {
-        // Primary 3-page HorizontalPager: DMZ (0) <-> Home (1, default) <-> History (2)
+        // Primary 3-page HorizontalPager + Settings overlay sharing the single bottom FloatingNavPill
         Column(
           modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
-          HorizontalPager(
-            state = pagerState,
-            beyondViewportPageCount = 1,
-            userScrollEnabled = true,
+          Box(
             modifier = Modifier
               .weight(1f)
-              .fillMaxWidth()
-              .testTag("main_horizontal_pager"),
-          ) { page ->
-            when (MainTab.entries[page]) {
-              MainTab.DMZ -> DmzScreen(
-                state = uiState,
-                onPayAndLog = viewModel::payAndLogDmzItem,
-                onSaveEdit = viewModel::updateDmzItem,
-                onDelete = viewModel::deleteDmzItem,
-                onSelectSubTab = viewModel::selectDmzSubTab,
-                onAddTally = viewModel::addTallyEntry,
-                onUndoTally = viewModel::undoLastTallyEntry,
-                onDeleteTallyEntry = viewModel::deleteTallyEntry,
-                onOpenRecurringWizard = viewModel::openRecurringWizard,
-                onConsumeOpenTallyCustomRequest = viewModel::consumeOpenTallyCustomRequest,
-                onConsumeOpenTallyHistoryRequest = viewModel::consumeOpenTallyHistoryRequest,
-                onSheetOpenChange = { dmzSheetOpen = it },
-                modifier = Modifier.fillMaxSize(),
-              )
+              .fillMaxWidth(),
+          ) {
+            HorizontalPager(
+              state = pagerState,
+              beyondViewportPageCount = 1,
+              userScrollEnabled = !uiState.isSettingsOpen,
+              modifier = Modifier
+                .fillMaxSize()
+                .testTag("main_horizontal_pager"),
+            ) { page ->
+              when (MainTab.entries[page]) {
+                MainTab.DMZ -> DmzScreen(
+                  state = uiState,
+                  onPayAndLog = viewModel::payAndLogDmzItem,
+                  onSaveEdit = viewModel::updateDmzItem,
+                  onDelete = viewModel::deleteDmzItem,
+                  onSelectSubTab = viewModel::selectDmzSubTab,
+                  onAddTally = viewModel::addTallyEntry,
+                  onUndoTally = viewModel::undoLastTallyEntry,
+                  onDeleteTallyEntry = viewModel::deleteTallyEntry,
+                  onOpenRecurringWizard = viewModel::openRecurringWizard,
+                  onConsumeOpenTallyCustomRequest = viewModel::consumeOpenTallyCustomRequest,
+                  onConsumeOpenTallyHistoryRequest = viewModel::consumeOpenTallyHistoryRequest,
+                  onSheetOpenChange = { dmzSheetOpen = it },
+                  modifier = Modifier.fillMaxSize(),
+                )
 
-              MainTab.HOME -> HomeScreen(
-                state = uiState,
-                onSelectAccountPill = viewModel::selectAccountPill,
-                onSelectLoggingAccount = viewModel::selectLoggingAccount,
-                onSelectTransactionType = viewModel::selectTransactionType,
-                onSelectTransferFrom = viewModel::selectTransferFrom,
-                onSelectTransferTo = viewModel::selectTransferTo,
-                onSwapTransferAccounts = viewModel::swapTransferAccounts,
-                onDigitPressed = viewModel::onDigitPressed,
-                onDecimalPressed = viewModel::onDecimalPressed,
-                onBackspacePressed = viewModel::onBackspacePressed,
-                onClearAmountPressed = viewModel::onClearAmountPressed,
-                onSelectCategory = viewModel::selectCategory,
-                onSelectDate = viewModel::selectDate,
-                onUpdateNote = viewModel::updateNote,
-                onSaveEntry = viewModel::saveEntry,
-                onLogFavoriteInstant = viewModel::logFavoriteInstant,
-                onLoadFavoriteIntoKeypad = viewModel::loadFavoriteIntoKeypad,
-                onAddFavorite = viewModel::addFavorite,
-                onUndoTransaction = viewModel::undoTransaction,
-                onDismissFeedbackDialog = viewModel::dismissFeedbackDialog,
-                onOpenSettings = viewModel::openSettings,
-                onOpenRecurringWizard = viewModel::openRecurringWizard,
-                onNavigateToDmz = { viewModel.selectTab(MainTab.DMZ) },
-                onConsumeOpenFavoritesRequest = viewModel::consumeOpenFavoritesRequest,
-                onSheetOpenChange = { homeSheetOpen = it },
-                modifier = Modifier.fillMaxSize(),
-              )
+                MainTab.HOME -> HomeScreen(
+                  state = uiState,
+                  onSelectAccountPill = viewModel::selectAccountPill,
+                  onSelectLoggingAccount = viewModel::selectLoggingAccount,
+                  onSelectTransactionType = viewModel::selectTransactionType,
+                  onSelectTransferFrom = viewModel::selectTransferFrom,
+                  onSelectTransferTo = viewModel::selectTransferTo,
+                  onSwapTransferAccounts = viewModel::swapTransferAccounts,
+                  onDigitPressed = viewModel::onDigitPressed,
+                  onDecimalPressed = viewModel::onDecimalPressed,
+                  onBackspacePressed = viewModel::onBackspacePressed,
+                  onClearAmountPressed = viewModel::onClearAmountPressed,
+                  onSelectCategory = viewModel::selectCategory,
+                  onSelectDate = viewModel::selectDate,
+                  onUpdateNote = viewModel::updateNote,
+                  onSaveEntry = viewModel::saveEntry,
+                  onLogFavoriteInstant = viewModel::logFavoriteInstant,
+                  onLoadFavoriteIntoKeypad = viewModel::loadFavoriteIntoKeypad,
+                  onAddFavorite = viewModel::addFavorite,
+                  onUndoTransaction = viewModel::undoTransaction,
+                  onDismissFeedbackDialog = viewModel::dismissFeedbackDialog,
+                  onOpenSettings = viewModel::openSettings,
+                  onOpenRecurringWizard = viewModel::openRecurringWizard,
+                  onNavigateToDmz = { viewModel.selectTab(MainTab.DMZ) },
+                  onConsumeOpenFavoritesRequest = viewModel::consumeOpenFavoritesRequest,
+                  onSheetOpenChange = { homeSheetOpen = it },
+                  modifier = Modifier.fillMaxSize(),
+                )
 
-              MainTab.HISTORY -> HistoryScreen(
-                state = uiState,
-                onSearchChange = viewModel::updateHistorySearch,
-                onAccountFilterChange = viewModel::setHistoryAccountFilter,
-                onTypeFilterChange = viewModel::setHistoryTypeFilter,
-                onCategoryFilterChange = viewModel::setHistoryCategoryFilter,
-                onDateFilterChange = viewModel::setHistoryDateFilter,
-                onClearFilters = viewModel::clearHistoryFilters,
-                onTapTransaction = viewModel::openEditTransaction,
-                onDismissEdit = viewModel::dismissEditTransaction,
-                onSaveEdited = viewModel::saveEditedTransaction,
-                onSaveCopy = viewModel::saveCopiedTransaction,
-                onSaveAsFavorite = viewModel::saveTransactionAsFavorite,
-                onDeleteTransaction = viewModel::deleteTransaction,
-                onDismissFeedbackDialog = viewModel::dismissFeedbackDialog,
-                onSelectViewMode = viewModel::setHistoryViewMode,
-                onSelectAnalyticsPeriod = viewModel::setAnalyticsPeriod,
-                onSelectAnalyticsGroup = viewModel::setAnalyticsGroup,
-                onChartSubcategoryClick = viewModel::jumpToHistoryFromChart,
-                onSheetOpenChange = { historySheetOpen = it },
+                MainTab.HISTORY -> HistoryScreen(
+                  state = uiState,
+                  onSearchChange = viewModel::updateHistorySearch,
+                  onAccountFilterChange = viewModel::setHistoryAccountFilter,
+                  onTypeFilterChange = viewModel::setHistoryTypeFilter,
+                  onCategoryFilterChange = viewModel::setHistoryCategoryFilter,
+                  onDateFilterChange = viewModel::setHistoryDateFilter,
+                  onClearFilters = viewModel::clearHistoryFilters,
+                  onTapTransaction = viewModel::openEditTransaction,
+                  onDismissEdit = viewModel::dismissEditTransaction,
+                  onSaveEdited = viewModel::saveEditedTransaction,
+                  onSaveCopy = viewModel::saveCopiedTransaction,
+                  onSaveAsFavorite = viewModel::saveTransactionAsFavorite,
+                  onDeleteTransaction = viewModel::deleteTransaction,
+                  onDismissFeedbackDialog = viewModel::dismissFeedbackDialog,
+                  onSelectViewMode = viewModel::setHistoryViewMode,
+                  onSelectAnalyticsPeriod = viewModel::setAnalyticsPeriod,
+                  onSelectAnalyticsGroup = viewModel::setAnalyticsGroup,
+                  onChartSubcategoryClick = viewModel::jumpToHistoryFromChart,
+                  onSheetOpenChange = { historySheetOpen = it },
+                  modifier = Modifier.fillMaxSize(),
+                )
+              }
+            }
+
+            // Settings destination overlay (keeps pager & drafts alive underneath; shares bottom FloatingNavPill)
+            androidx.compose.animation.AnimatedVisibility(
+              visible = uiState.isSettingsOpen,
+              enter = slideInHorizontally(tween(220)) { fullWidth -> fullWidth } + fadeIn(tween(180)),
+              exit = slideOutHorizontally(tween(200)) { fullWidth -> fullWidth } + fadeOut(tween(150)),
+            ) {
+              Surface(
+                color = cs.background,
                 modifier = Modifier.fillMaxSize(),
-              )
+              ) {
+                SettingsScreen(
+                  state = uiState,
+                  onSelectThemeMode = viewModel::updateThemeMode,
+                  onSelectAccentPreset = viewModel::updateAccentPreset,
+                  onSelectCardStyle = viewModel::updateCardStyle,
+                  onSelectCornerStyle = viewModel::updateCornerStyle,
+                  onSelectAmountFontStyle = viewModel::updateAmountFontStyle,
+                  onResetAppearance = viewModel::resetAppearance,
+                  onUpdateWantsKeepPercent = viewModel::updateSettingsWantsKeepPercent,
+                  onAddSubcategory = viewModel::addSubcategory,
+                  onRenameSubcategory = viewModel::renameSubcategory,
+                  onDeleteSubcategory = viewModel::deleteSubcategory,
+                  onAddAccount = viewModel::addAccount,
+                  onEditAccount = viewModel::editAccount,
+                  onDeleteAccount = viewModel::deleteAccount,
+                  onAddFavorite = viewModel::addFavorite,
+                  onUpdateFavorite = viewModel::updateFavorite,
+                  onMoveFavorite = viewModel::moveFavorite,
+                  onDeleteFavorite = viewModel::deleteFavorite,
+                  onPreviewMonthRollover = viewModel::showRolloverPreview,
+                  onExportBackup = {
+                    val defaultName = "cadence-backup-${LocalDate.now()}.json"
+                    exportBackupLauncher.launch(defaultName)
+                  },
+                  onImportBackup = {
+                    importBackupLauncher.launch(arrayOf("application/json", "text/json", "*/*"))
+                  },
+                  onConfirmBackupRestore = viewModel::confirmBackupRestore,
+                  onDismissBackupRestore = viewModel::dismissBackupRestore,
+                  onDismissBackupError = viewModel::dismissBackupError,
+                  onResetOnboarding = viewModel::resetOnboarding,
+                  onBack = viewModel::closeSettings,
+                  onUpdateDmzAlertsEnabled = viewModel::updateDmzAlertsEnabled,
+                  onUpdateDmzAlertThreeDaysBefore = viewModel::updateDmzAlertThreeDaysBefore,
+                  onUpdateDmzAlertDayOf = viewModel::updateDmzAlertDayOf,
+                  onUpdateDmzAlertTime = viewModel::updateDmzAlertTime,
+                  onDmzAlertPermissionDenied = viewModel::notifyDmzAlertPermissionDenied,
+                  onSelectNavPillMode = viewModel::updateNavPillMode,
+                  modifier = Modifier.fillMaxSize(),
+                )
+              }
             }
           }
 
           AnimatedVisibility(
-            visible = showPageDots,
+            visible = showNavPill,
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(120)),
           ) {
             FloatingNavPill(
-              currentPage = pagerState.currentPage,
+              currentPage = if (uiState.isSettingsOpen) -1 else pagerState.currentPage,
               mode = uiState.data.settings.navPillMode,
               onSelectPage = { target ->
-                coroutineScope.launch {
-                  pagerState.animateScrollToPage(target)
+                val targetTab = MainTab.entries.getOrNull(target) ?: return@FloatingNavPill
+                if (uiState.isSettingsOpen) {
+                  viewModel.closeSettings()
+                  viewModel.selectTab(targetTab)
+                  coroutineScope.launch {
+                    pagerState.scrollToPage(target)
+                  }
+                } else {
+                  coroutineScope.launch {
+                    pagerState.animateScrollToPage(target)
+                  }
                 }
               },
-            )
-          }
-        }
-
-        // Full-screen Settings destination overlay (keeps pager & drafts alive underneath)
-        AnimatedVisibility(
-          visible = uiState.isSettingsOpen,
-          enter = slideInHorizontally(tween(220)) { fullWidth -> fullWidth } + fadeIn(tween(180)),
-          exit = slideOutHorizontally(tween(200)) { fullWidth -> fullWidth } + fadeOut(tween(150)),
-        ) {
-          Surface(
-            color = cs.background,
-            modifier = Modifier.fillMaxSize(),
-          ) {
-            SettingsScreen(
-              state = uiState,
-              onSelectThemeMode = viewModel::updateThemeMode,
-              onSelectAccentPreset = viewModel::updateAccentPreset,
-              onSelectCardStyle = viewModel::updateCardStyle,
-              onSelectCornerStyle = viewModel::updateCornerStyle,
-              onSelectAmountFontStyle = viewModel::updateAmountFontStyle,
-              onResetAppearance = viewModel::resetAppearance,
-              onUpdateWantsKeepPercent = viewModel::updateSettingsWantsKeepPercent,
-              onAddSubcategory = viewModel::addSubcategory,
-              onRenameSubcategory = viewModel::renameSubcategory,
-              onDeleteSubcategory = viewModel::deleteSubcategory,
-              onAddAccount = viewModel::addAccount,
-              onEditAccount = viewModel::editAccount,
-              onDeleteAccount = viewModel::deleteAccount,
-              onAddFavorite = viewModel::addFavorite,
-              onUpdateFavorite = viewModel::updateFavorite,
-              onMoveFavorite = viewModel::moveFavorite,
-              onDeleteFavorite = viewModel::deleteFavorite,
-              onPreviewMonthRollover = viewModel::showRolloverPreview,
-              onExportBackup = {
-                val defaultName = "cadence-backup-${LocalDate.now()}.json"
-                exportBackupLauncher.launch(defaultName)
-              },
-              onImportBackup = {
-                importBackupLauncher.launch(arrayOf("application/json", "text/json", "*/*"))
-              },
-              onConfirmBackupRestore = viewModel::confirmBackupRestore,
-              onDismissBackupRestore = viewModel::dismissBackupRestore,
-              onDismissBackupError = viewModel::dismissBackupError,
-              onResetOnboarding = viewModel::resetOnboarding,
-              onBack = viewModel::closeSettings,
-              onUpdateDmzAlertsEnabled = viewModel::updateDmzAlertsEnabled,
-              onUpdateDmzAlertThreeDaysBefore = viewModel::updateDmzAlertThreeDaysBefore,
-              onUpdateDmzAlertDayOf = viewModel::updateDmzAlertDayOf,
-              onUpdateDmzAlertTime = viewModel::updateDmzAlertTime,
-              onDmzAlertPermissionDenied = viewModel::notifyDmzAlertPermissionDenied,
-              onSelectNavPillMode = viewModel::updateNavPillMode,
-              modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
             )
           }
         }
@@ -516,7 +529,7 @@ private fun CadenceApp(
 
         // Global SnackbarHost visible on DMZ, Home, History, and Settings above the gesture bar
         val snackbarBottomPadding = when {
-          !showPageDots -> 10.dp
+          !showNavPill -> 10.dp
           uiState.data.settings.navPillMode == NavPillMode.LEGACY_DOTS -> 24.dp
           else -> 64.dp
         }

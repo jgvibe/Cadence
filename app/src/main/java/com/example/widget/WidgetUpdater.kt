@@ -19,6 +19,10 @@ object WidgetUpdater {
   @Volatile
   internal var onTallyRefreshListener: (() -> Unit)? = null
 
+  @VisibleForTesting
+  @Volatile
+  internal var onAnalyticsRefreshListener: (() -> Unit)? = null
+
   fun refresh(context: Context) {
     val appContext = context.applicationContext
     scope.launch {
@@ -71,6 +75,25 @@ object WidgetUpdater {
         }
       }
       CadenceTallyWidget().updateAll(appContext)
+    }
+    refreshAnalyticsOnlySuspend(appContext)
+  }
+
+  suspend fun refreshAnalyticsOnlySuspend(context: Context) {
+    val appContext = context.applicationContext
+    onAnalyticsRefreshListener?.invoke()
+    runCatching {
+      val revision = System.nanoTime()
+      val manager = GlanceAppWidgetManager(appContext)
+      val ids = manager.getGlanceIds(CadenceAnalyticsWidget::class.java)
+      for (id in ids) {
+        updateAppWidgetState(appContext, PreferencesGlanceStateDefinition, id) { prefs ->
+          prefs.toMutablePreferences().apply {
+            this[CadenceAnalyticsWidget.KEY_DATA_REVISION] = revision
+          }
+        }
+      }
+      CadenceAnalyticsWidget().updateAll(appContext)
     }
   }
 }

@@ -17,6 +17,7 @@ sealed interface WidgetLaunchAction {
   data object OpenDmzTallies : WidgetLaunchAction
   data object OpenDmzTallyCustom : WidgetLaunchAction
   data object OpenDmzTallyHistory : WidgetLaunchAction
+  data object OpenHistory : WidgetLaunchAction
 }
 
 object WidgetLaunchContract {
@@ -36,6 +37,7 @@ object WidgetLaunchContract {
   private const val VALUE_OPEN_DMZ_TALLIES = "open_dmz_tallies"
   private const val VALUE_OPEN_DMZ_TALLY_CUSTOM = "open_dmz_tally_custom"
   private const val VALUE_OPEN_DMZ_TALLY_HISTORY = "open_dmz_tally_history"
+  private const val VALUE_OPEN_HISTORY = "open_history"
 
   private const val ACTION_OPEN_HOME = "com.example.widget.ACTION_OPEN_HOME"
   private const val ACTION_QUICK_NEEDS = "com.example.widget.ACTION_QUICK_NEEDS"
@@ -48,6 +50,7 @@ object WidgetLaunchContract {
   private const val ACTION_OPEN_DMZ_TALLIES = "com.example.widget.ACTION_OPEN_DMZ_TALLIES"
   private const val ACTION_OPEN_DMZ_TALLY_CUSTOM = "com.example.widget.ACTION_OPEN_DMZ_TALLY_CUSTOM"
   private const val ACTION_OPEN_DMZ_TALLY_HISTORY = "com.example.widget.ACTION_OPEN_DMZ_TALLY_HISTORY"
+  private const val ACTION_OPEN_HISTORY = "com.example.widget.ACTION_OPEN_HISTORY"
 
   const val REQ_OPEN_HOME = 4100
   const val REQ_QUICK_NEEDS = 4101
@@ -58,6 +61,7 @@ object WidgetLaunchContract {
   const val REQ_OPEN_DMZ_TALLY_CUSTOM = 4106
   const val REQ_OPEN_DMZ_TALLIES = 4107
   const val REQ_OPEN_DMZ_TALLY_HISTORY = 4108
+  const val REQ_OPEN_HISTORY = 4109
   const val REQ_RECENT_ROW_BASE = 4110
   const val REQ_FAVORITE_PILL_BASE = 4120
 
@@ -116,6 +120,10 @@ object WidgetLaunchContract {
         this.action = ACTION_OPEN_DMZ_TALLY_HISTORY
         putExtra(EXTRA_WIDGET_ACTION, VALUE_OPEN_DMZ_TALLY_HISTORY)
       }
+      WidgetLaunchAction.OpenHistory -> {
+        this.action = ACTION_OPEN_HISTORY
+        putExtra(EXTRA_WIDGET_ACTION, VALUE_OPEN_HISTORY)
+      }
     }
   }
 
@@ -155,6 +163,7 @@ object WidgetLaunchContract {
       VALUE_OPEN_DMZ_TALLIES -> WidgetLaunchAction.OpenDmzTallies
       VALUE_OPEN_DMZ_TALLY_CUSTOM -> WidgetLaunchAction.OpenDmzTallyCustom
       VALUE_OPEN_DMZ_TALLY_HISTORY -> WidgetLaunchAction.OpenDmzTallyHistory
+      VALUE_OPEN_HISTORY -> WidgetLaunchAction.OpenHistory
       else -> null
     }
   }

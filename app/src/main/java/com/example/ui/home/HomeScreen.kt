@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,7 +49,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -70,7 +70,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -81,9 +80,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -100,6 +102,7 @@ import com.example.ui.EntryInlineError
 import com.example.ui.favorites.FavoriteEditorDialog
 import com.example.ui.favorites.FavoritesBottomSheet
 import com.example.ui.theme.CadenceTheme
+import com.example.ui.theme.CadenceThemeTokens
 import com.example.util.CurrencyFormatter
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -748,6 +751,70 @@ private fun AccountPill(
   }
 }
 
+private val SUMMARY_CARD_HEIGHT = 84.dp
+private val SUMMARY_ROW_1_MIN_HEIGHT = 26.dp
+private val SUMMARY_ROW_2_MIN_HEIGHT = 20.dp
+private val SUMMARY_PILL_MIN_HEIGHT = 22.dp
+
+private fun wantsStatusTint(
+  status: WantsBudgetStatus,
+  tokens: CadenceThemeTokens,
+): Color = when (status) {
+  WantsBudgetStatus.GREEN -> tokens.statusGreen
+  WantsBudgetStatus.AMBER -> tokens.statusAmber
+  WantsBudgetStatus.RED -> tokens.statusRed
+}
+
+@Composable
+private fun SummaryCardRows(
+  row1Left: @Composable () -> Unit,
+  row1Right: (@Composable () -> Unit)? = null,
+  row2Left: @Composable RowScope.() -> Unit,
+  daysRemaining: Int,
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = SUMMARY_ROW_1_MIN_HEIGHT),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    row1Left()
+    if (row1Right != null) {
+      Spacer(modifier = Modifier.width(8.dp))
+      row1Right()
+    }
+  }
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .heightIn(min = SUMMARY_ROW_2_MIN_HEIGHT),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    row2Left()
+    SummaryDaysLeftText(daysRemaining = daysRemaining)
+  }
+}
+
+@Composable
+private fun SummaryDaysLeftText(daysRemaining: Int) {
+  val tokens = CadenceTheme.tokens
+  Text(
+    text = if (daysRemaining == 1) {
+      stringResource(R.string.home_day_left_short_singular)
+    } else {
+      stringResource(R.string.home_days_left_short_format, daysRemaining)
+    },
+    style = MaterialTheme.typography.labelSmall.copy(
+      color = tokens.textSecondary,
+      fontFeatureSettings = "tnum",
+    ),
+    maxLines = 1,
+    softWrap = false,
+  )
+}
+
 @Composable
 private fun CompactLiveStatusStrip(
   state: BudgetUiState.Main,
@@ -755,6 +822,12 @@ private fun CompactLiveStatusStrip(
 ) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
+  val heroBalanceStyle = tokens.moneyBodyStyle.copy(
+    fontSize = 16.sp,
+    fontWeight = FontWeight.SemiBold,
+    color = cs.onSurface,
+    fontFeatureSettings = "tnum",
+  )
 
   Surface(
     shape = tokens.cardShape,
@@ -762,88 +835,127 @@ private fun CompactLiveStatusStrip(
     border = tokens.cardBorder(),
     modifier = Modifier
       .fillMaxWidth()
+      .height(SUMMARY_CARD_HEIGHT)
       .testTag("live_status_strip"),
   ) {
     Column(
       modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 14.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
+        .fillMaxSize()
+        .padding(horizontal = 14.dp, vertical = 14.dp),
+      verticalArrangement = Arrangement.SpaceBetween,
     ) {
       if (state.isCombinedSelected) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = CurrencyFormatter.formatCad(state.totalBalanceCents),
-            style = tokens.moneyBodyStyle.copy(
-              fontSize = 18.sp,
-              fontWeight = FontWeight.SemiBold,
-              color = cs.onSurface,
-              fontFeatureSettings = "tnum",
-            ),
-            modifier = Modifier.testTag("combined_total_value"),
-          )
-          Surface(
-            shape = tokens.chipShape,
-            color = cs.surfaceContainer,
-            border = tokens.chipBorder(selected = false),
-            modifier = Modifier
-              .minimumInteractiveComponentSize()
-              .clip(tokens.chipShape)
-              .clickable(onClick = onTapLoggingAccount)
-              .testTag("logging_to_chip"),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Text(
-                text = stringResource(
-                  R.string.logging_to_format,
-                  state.loggingAccount?.name ?: "-",
-                ),
-                style = MaterialTheme.typography.labelSmall.copy(
-                  color = cs.primary,
-                  fontWeight = FontWeight.SemiBold,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Icon(
-                imageVector = Icons.Outlined.KeyboardArrowDown,
-                contentDescription = null,
-                tint = cs.primary,
-                modifier = Modifier.size(14.dp),
-              )
-            }
-          }
-        }
-
         val needsPart = state.combinedNeedsCard?.needsSummary?.let {
           stringResource(R.string.combined_mini_needs_format, it.leftPercent)
         }
-        val wantsPart = state.combinedWantsCard?.wantsSummary?.let {
+        val wantsSummary = state.combinedWantsCard?.wantsSummary
+        val wantsPart = wantsSummary?.let {
           stringResource(R.string.combined_mini_wants_format, CurrencyFormatter.formatCad(it.dailyBudgetTodayCents))
         }
-        val summaryLine = listOfNotNull(needsPart, wantsPart).joinToString("  ·  ")
-        if (summaryLine.isNotEmpty()) {
-          Text(
-            text = summaryLine,
-            style = MaterialTheme.typography.bodySmall.copy(color = tokens.textSecondary),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
+        SummaryCardRows(
+          row1Left = {
+            Text(
+              text = CurrencyFormatter.formatCad(state.totalBalanceCents),
+              style = heroBalanceStyle,
+              maxLines = 1,
+              softWrap = false,
+              modifier = Modifier.testTag("combined_total_value"),
+            )
+          },
+          row1Right = {
+            Surface(
+              shape = CircleShape,
+              color = cs.surfaceContainerHigh,
+              border = BorderStroke(1.dp, tokens.outlineStrong.copy(alpha = 0.75f)),
+              modifier = Modifier
+                .heightIn(min = SUMMARY_PILL_MIN_HEIGHT)
+                .clip(CircleShape)
+                .clickable(onClick = onTapLoggingAccount)
+                .testTag("logging_to_chip"),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+              ) {
+                Text(
+                  text = stringResource(
+                    R.string.logging_to_format,
+                    state.loggingAccount?.name ?: "-",
+                  ),
+                  style = MaterialTheme.typography.labelSmall.copy(
+                    color = cs.onSurface,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                  ),
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f, fill = false),
+                )
+                Icon(
+                  imageVector = Icons.Outlined.KeyboardArrowDown,
+                  contentDescription = null,
+                  tint = cs.onSurface,
+                  modifier = Modifier.size(13.dp),
+                )
+              }
+            }
+          },
+          row2Left = {
+            if (needsPart != null || wantsPart != null) {
+              val wantsPaceColor = wantsSummary?.let { wantsStatusTint(it.status, tokens) }
+              val annotatedSummary = buildAnnotatedString {
+                if (needsPart != null) {
+                  withStyle(SpanStyle(color = tokens.textSecondary)) {
+                    append(needsPart)
+                  }
+                }
+                if (needsPart != null && wantsPart != null) {
+                  withStyle(SpanStyle(color = tokens.textSecondary)) {
+                    append(" · ")
+                  }
+                }
+                if (wantsPart != null) {
+                  withStyle(
+                    SpanStyle(
+                      color = wantsPaceColor ?: tokens.textSecondary,
+                      fontWeight = FontWeight.SemiBold,
+                      fontFeatureSettings = "tnum",
+                    ),
+                  ) {
+                    append(wantsPart)
+                  }
+                }
+              }
+              Text(
+                text = annotatedSummary,
+                style = MaterialTheme.typography.bodySmall.copy(
+                  color = tokens.textSecondary,
+                  fontFeatureSettings = "tnum",
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+              )
+            } else {
+              Spacer(modifier = Modifier.weight(1f))
+            }
+          },
+          daysRemaining = state.daysRemainingInMonth,
+        )
       } else {
         val card = state.selectedAccountCard ?: return@Column
         when (card.account.role) {
-          AccountRole.NEEDS -> NeedsCompactStatus(card = card)
+          AccountRole.NEEDS -> NeedsCompactStatus(
+            card = card,
+            daysRemaining = state.daysRemainingInMonth,
+          )
           AccountRole.WANTS -> WantsCompactStatus(card = card)
-          AccountRole.OTHER -> OtherCompactStatus(card = card)
+          AccountRole.OTHER -> OtherCompactStatus(
+            card = card,
+            daysRemaining = state.daysRemainingInMonth,
+          )
         }
       }
     }
@@ -851,82 +963,16 @@ private fun CompactLiveStatusStrip(
 }
 
 @Composable
-private fun NeedsCompactStatus(card: AccountCardUiModel) {
+private fun NeedsCompactStatus(
+  card: AccountCardUiModel,
+  daysRemaining: Int,
+) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
   val summary = card.needsSummary ?: return
 
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.SpaceBetween,
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Text(
-      text = stringResource(R.string.needs_left_format, CurrencyFormatter.formatCad(summary.currentBalanceCents)),
-      style = tokens.moneyBodyStyle.copy(
-        fontSize = 16.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = cs.onSurface,
-        fontFeatureSettings = "tnum",
-      ),
-      modifier = Modifier.testTag("needs_status_value"),
-    )
-    Text(
-      text = stringResource(R.string.needs_usage_format, summary.usedPercent, summary.leftPercent),
-      style = MaterialTheme.typography.labelSmall.copy(color = tokens.textSecondary),
-    )
-  }
-  LinearProgressIndicator(
-    progress = { (summary.usedPercent / 100f).coerceIn(0f, 1f) },
-    color = tokens.needsFg,
-    trackColor = cs.surfaceContainerHigh,
-    strokeCap = StrokeCap.Round,
-    drawStopIndicator = {},
-    modifier = Modifier
-      .fillMaxWidth()
-      .height(5.dp)
-      .clip(CircleShape),
-  )
-}
-
-@Composable
-private fun WantsCompactStatus(card: AccountCardUiModel) {
-  val cs = MaterialTheme.colorScheme
-  val tokens = CadenceTheme.tokens
-  val summary = card.wantsSummary ?: return
-  val statusStyle = when (summary.status) {
-    WantsBudgetStatus.GREEN -> WantsStatusVisual(
-      bg = tokens.statusGreenBg,
-      fg = tokens.statusGreenOnBg,
-      tint = tokens.statusGreen,
-      icon = Icons.Outlined.CheckCircle,
-      labelRes = R.string.status_green,
-    )
-    WantsBudgetStatus.AMBER -> WantsStatusVisual(
-      bg = tokens.statusAmberBg,
-      fg = tokens.statusAmberOnBg,
-      tint = tokens.statusAmber,
-      icon = Icons.Outlined.WarningAmber,
-      labelRes = R.string.status_amber,
-    )
-    WantsBudgetStatus.RED -> WantsStatusVisual(
-      bg = tokens.statusRedBg,
-      fg = tokens.statusRedOnBg,
-      tint = tokens.statusRed,
-      icon = Icons.Outlined.ErrorOutline,
-      labelRes = R.string.status_red,
-    )
-  }
-
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.SpaceBetween,
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Row(
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
+  SummaryCardRows(
+    row1Left = {
       Text(
         text = CurrencyFormatter.formatCad(summary.currentBalanceCents),
         style = tokens.moneyBodyStyle.copy(
@@ -935,91 +981,175 @@ private fun WantsCompactStatus(card: AccountCardUiModel) {
           color = cs.onSurface,
           fontFeatureSettings = "tnum",
         ),
-        modifier = Modifier.testTag("wants_status_balance"),
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.testTag("needs_status_value"),
       )
+    },
+    row1Right = {
+      Surface(
+        shape = CircleShape,
+        color = cs.surfaceContainerHigh,
+        border = BorderStroke(1.dp, tokens.outlineStrong.copy(alpha = 0.75f)),
+        modifier = Modifier.heightIn(min = SUMMARY_PILL_MIN_HEIGHT),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "${summary.leftPercent}% left",
+            style = MaterialTheme.typography.labelSmall.copy(
+              color = cs.onSurface,
+              fontWeight = FontWeight.Medium,
+              fontSize = 11.sp,
+              lineHeight = 14.sp,
+              fontFeatureSettings = "tnum",
+            ),
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+      }
+    },
+    row2Left = {
       Text(
-        text = "·",
-        color = tokens.textTertiary,
-      )
-      Text(
-        text = stringResource(R.string.status_today_format, CurrencyFormatter.formatCad(summary.dailyBudgetTodayCents)),
-        style = MaterialTheme.typography.labelSmall.copy(
-          color = statusStyle.tint,
-          fontWeight = FontWeight.SemiBold,
+        text = "${summary.usedPercent}% used",
+        style = MaterialTheme.typography.bodySmall.copy(
+          color = tokens.textSecondary,
           fontFeatureSettings = "tnum",
         ),
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
       )
-    }
+    },
+    daysRemaining = daysRemaining,
+  )
+}
 
-    // Distinct icon + label semantic status pill (never confused with UI accent)
-    Surface(
-      shape = RoundedCornerShape(8.dp),
-      color = statusStyle.bg,
-      border = BorderStroke(1.dp, statusStyle.tint.copy(alpha = 0.5f)),
-      modifier = Modifier.testTag("wants_status_badge"),
-    ) {
-      Row(
-        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        Icon(
-          imageVector = statusStyle.icon,
-          contentDescription = null,
-          tint = statusStyle.tint,
-          modifier = Modifier.size(11.dp),
-        )
-        Text(
-          text = stringResource(statusStyle.labelRes),
-          style = MaterialTheme.typography.labelSmall.copy(
-            color = statusStyle.fg,
-            fontWeight = FontWeight.Bold,
-            fontSize = 10.sp,
-          ),
-        )
-      }
-    }
+@Composable
+private fun WantsCompactStatus(card: AccountCardUiModel) {
+  val cs = MaterialTheme.colorScheme
+  val tokens = CadenceTheme.tokens
+  val summary = card.wantsSummary ?: return
+  val paceTint = wantsStatusTint(summary.status, tokens)
+  val statusStyle = when (summary.status) {
+    WantsBudgetStatus.GREEN -> WantsStatusVisual(
+      bg = tokens.statusGreenBg,
+      fg = tokens.statusGreenOnBg,
+      tint = paceTint,
+      icon = Icons.Outlined.CheckCircle,
+      labelRes = R.string.status_green,
+    )
+    WantsBudgetStatus.AMBER -> WantsStatusVisual(
+      bg = tokens.statusAmberBg,
+      fg = tokens.statusAmberOnBg,
+      tint = paceTint,
+      icon = Icons.Outlined.WarningAmber,
+      labelRes = R.string.status_amber,
+    )
+    WantsBudgetStatus.RED -> WantsStatusVisual(
+      bg = tokens.statusRedBg,
+      fg = tokens.statusRedOnBg,
+      tint = paceTint,
+      icon = Icons.Outlined.ErrorOutline,
+      labelRes = R.string.status_red,
+    )
   }
 
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.SpaceBetween,
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    val rightText = when (summary.status) {
-      WantsBudgetStatus.RED -> stringResource(
-        R.string.status_dipped_short_format,
-        CurrencyFormatter.formatCad(summary.dippedAmountCents),
-      )
-      WantsBudgetStatus.AMBER -> stringResource(
-        R.string.status_over_pace_format,
-        CurrencyFormatter.formatCad(-summary.remainingTodayCents),
-      )
-      WantsBudgetStatus.GREEN -> stringResource(
-        R.string.status_left_today_format,
-        CurrencyFormatter.formatCad(summary.remainingTodayCents),
-      )
-    }
-    Text(
-      text = rightText,
-      style = MaterialTheme.typography.bodySmall.copy(
-        color = if (summary.status == WantsBudgetStatus.RED) tokens.statusRedOnBg else tokens.textSecondary,
+  val trailingDetail = when (summary.status) {
+    WantsBudgetStatus.RED -> stringResource(
+      R.string.status_dipped_short_format,
+      CurrencyFormatter.formatCad(summary.dippedAmountCents),
+    )
+    WantsBudgetStatus.AMBER -> stringResource(
+      R.string.status_over_pace_format,
+      CurrencyFormatter.formatCad(-summary.remainingTodayCents),
+    )
+    WantsBudgetStatus.GREEN -> "${CurrencyFormatter.formatCad(summary.remainingTodayCents)} left"
+  }
+
+  val wantsRow2Text = buildAnnotatedString {
+    withStyle(
+      SpanStyle(
+        color = paceTint,
+        fontWeight = FontWeight.SemiBold,
         fontFeatureSettings = "tnum",
       ),
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-      modifier = Modifier.weight(1f),
-    )
-    Text(
-      text = if (summary.daysRemainingIncludingToday == 1) {
-        stringResource(R.string.home_day_left_short_singular)
-      } else {
-        stringResource(R.string.home_days_left_short_format, summary.daysRemainingIncludingToday)
-      },
-      style = MaterialTheme.typography.labelSmall.copy(color = tokens.textTertiary),
-    )
+    ) {
+      append("${CurrencyFormatter.formatCad(summary.dailyBudgetTodayCents)}/day")
+    }
+    withStyle(SpanStyle(color = tokens.textSecondary)) {
+      append(" · ")
+      append(trailingDetail)
+    }
   }
+
+  SummaryCardRows(
+    row1Left = {
+      Text(
+        text = CurrencyFormatter.formatCad(summary.currentBalanceCents),
+        style = tokens.moneyBodyStyle.copy(
+          fontSize = 16.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = cs.onSurface,
+          fontFeatureSettings = "tnum",
+        ),
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.testTag("wants_status_balance"),
+      )
+    },
+    row1Right = {
+      // Distinct icon + label semantic status capsule pill (never confused with UI accent)
+      Surface(
+        shape = CircleShape,
+        color = statusStyle.bg,
+        border = BorderStroke(1.dp, statusStyle.tint.copy(alpha = 0.5f)),
+        modifier = Modifier
+          .heightIn(min = SUMMARY_PILL_MIN_HEIGHT)
+          .testTag("wants_status_badge"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Icon(
+            imageVector = statusStyle.icon,
+            contentDescription = null,
+            tint = statusStyle.tint,
+            modifier = Modifier.size(11.dp),
+          )
+          Text(
+            text = stringResource(statusStyle.labelRes),
+            style = MaterialTheme.typography.labelSmall.copy(
+              color = statusStyle.fg,
+              fontWeight = FontWeight.Bold,
+              fontSize = 10.sp,
+              lineHeight = 14.sp,
+            ),
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+      }
+    },
+    row2Left = {
+      Text(
+        text = wantsRow2Text,
+        style = MaterialTheme.typography.bodySmall.copy(
+          color = tokens.textSecondary,
+          fontFeatureSettings = "tnum",
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+    },
+    daysRemaining = summary.daysRemainingIncludingToday,
+  )
 }
 
 private data class WantsStatusVisual(
@@ -1031,30 +1161,38 @@ private data class WantsStatusVisual(
 )
 
 @Composable
-private fun OtherCompactStatus(card: AccountCardUiModel) {
+private fun OtherCompactStatus(
+  card: AccountCardUiModel,
+  daysRemaining: Int,
+) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
 
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.SpaceBetween,
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Text(
-      text = card.account.name,
-      style = MaterialTheme.typography.titleSmall,
-      color = tokens.textSecondary,
-    )
-    Text(
-      text = CurrencyFormatter.formatCad(card.account.currentBalanceCents),
-      style = tokens.moneyBodyStyle.copy(
-        fontSize = 16.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = cs.onSurface,
-        fontFeatureSettings = "tnum",
-      ),
-    )
-  }
+  SummaryCardRows(
+    row1Left = {
+      Text(
+        text = CurrencyFormatter.formatCad(card.account.currentBalanceCents),
+        style = tokens.moneyBodyStyle.copy(
+          fontSize = 16.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = cs.onSurface,
+          fontFeatureSettings = "tnum",
+        ),
+        maxLines = 1,
+        softWrap = false,
+      )
+    },
+    row2Left = {
+      Text(
+        text = card.account.name,
+        style = MaterialTheme.typography.bodySmall.copy(color = tokens.textSecondary),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+    },
+    daysRemaining = daysRemaining,
+  )
 }
 
 @Composable

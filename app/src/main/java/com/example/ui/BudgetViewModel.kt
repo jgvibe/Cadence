@@ -648,6 +648,17 @@ class BudgetViewModel(
       editingTransaction = null,
       openTallyHistoryRequestId = ++tallyHistoryRequestCounter,
     )
+
+    WidgetLaunchAction.OpenHistory -> refreshHistory(
+      state = state.copy(
+        selectedTab = MainTab.HISTORY,
+        isSettingsOpen = false,
+        isRecurringWizardOpen = false,
+        editingTransaction = null,
+        historyViewMode = HistoryViewMode.LIST,
+      ),
+      newFilter = HistoryFilterState(),
+    )
   }
 
   private fun prepareQuickExpense(
@@ -2713,7 +2724,11 @@ class BudgetViewModel(
 
   fun openSettings() {
     _uiState.update { state ->
-      if (state is BudgetUiState.Main) state.copy(isSettingsOpen = true) else state
+      if (state is BudgetUiState.Main && !state.isSettingsOpen) {
+        state.copy(isSettingsOpen = true)
+      } else {
+        state
+      }
     }
   }
 

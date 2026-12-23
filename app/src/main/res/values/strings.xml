@@ -554,4 +554,7 @@
     <string name="settings_summary_favorites_count">%1$d saved</string>
     <string name="settings_summary_favorites_none">None</string>
     <string name="settings_add_favorite">Add Favorite</string>
+
+    <!-- Essentials Brief Integration -->
+    <string name="island_brief_subtitle_today">Today</string>
 </resources>

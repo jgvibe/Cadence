@@ -23,6 +23,7 @@ import com.example.model.TallyEntry
 import com.example.model.ThemeMode
 import com.example.model.Transaction
 import com.example.model.TransactionType
+import com.example.island.CadenceIslandService
 import com.example.widget.WidgetUpdater
 import java.io.File
 import java.time.LocalDate
@@ -39,7 +40,11 @@ class LocalJsonRepository(
 
   constructor(context: Context) : this(
     storageDir = context.applicationContext.filesDir,
-    onDataChanged = { WidgetUpdater.refresh(context.applicationContext) },
+    onDataChanged = {
+      val appContext = context.applicationContext
+      WidgetUpdater.refresh(appContext)
+      CadenceIslandService.notifyBudgetDataChanged()
+    },
   )
 
   private val ioLock = Any()

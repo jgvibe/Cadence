@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cadence</string>
+    <string name="wear_safe_to_spend_title">Safe to Spend</string>
+    <string name="wear_waiting_for_phone">Waiting for phone...</string>
+    <string name="wear_synced_format">Synced %1$s</string>
+    <string name="wear_queue_badge_queued">%1$d queued</string>
+    <string name="wear_queue_badge_syncing">Syncing %1$d…</string>
+    <string name="wear_undo_title">Undo %1$s</string>
+    <string name="wear_undo_subtitle">%1$s · Tap before sync</string>
+    <string name="wear_quick_log_cta">Quick Log</string>
+    <string name="wear_quick_log_subtitle">Favorites · Tangerine · Simplii</string>
+    <string name="wear_alerts_recheck">Alerts off · Recheck</string>
+
+    <string name="wear_perm_header">Sync &amp; Alerts</string>
+    <string name="wear_perm_body">Allow standard notifications for background queue sync and balance floor alerts.</string>
+    <string name="wear_perm_allow">Allow Alerts</string>
+    <string name="wear_perm_settings">App Alert Settings</string>
+    <string name="wear_perm_recheck_now">Recheck Status</string>
+    <string name="wear_perm_skip">Skip for now</string>
+    <string name="wear_perm_back">Back to Home</string>
+
+    <string name="wear_quick_header">Quick Log</string>
+    <string name="wear_mode_wants">Tangerine</string>
+    <string name="wear_mode_needs">Simplii</string>
+    <string name="wear_mode_income">Income</string>
+    <string name="wear_mode_expense">Expense</string>
+    <string name="wear_step_account">Account</string>
+    <string name="wear_step_category">Category</string>
+    <string name="wear_confirm_next">OK</string>
+    <string name="wear_income_target_wants">Target: Tangerine (tap to switch)</string>
+    <string name="wear_income_target_needs">Target: Simplii (tap to switch)</string>
+    <string name="wear_section_favorites">Favorites</string>
+    <string name="wear_confirm_log_format">Log %1$s</string>
+    <string name="wear_confirm_edge">Log</string>
+    <string name="wear_confirm_cancel">Back</string>
+
+    <string name="wear_sync_channel_name">Cadence Watch Sync</string>
+    <string name="wear_sync_channel_desc">Standard alerts when offline wrist entries finish syncing</string>
+    <string name="wear_notif_synced_title">Cadence synced</string>
+    <string name="wear_notif_synced_body">Synced %1$d queued wrist entry(s) to phone.</string>
+    <string name="wear_notif_blocked_title">Entry blocked on phone</string>
+    <string name="wear_notif_blocked_body">%1$d wrist entry exceeded available account balance.</string>
+</resources>

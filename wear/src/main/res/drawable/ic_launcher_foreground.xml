@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Inner dark emerald coin disc with subtle rim -->
+    <path
+        android:fillColor="#0D3327"
+        android:pathData="M54,36.5 A17.5,17.5 0 1,0 54,71.5 A17.5,17.5 0 1,0 54,36.5 Z"
+        android:strokeWidth="1.5"
+        android:strokeColor="#6634D399" />
+
+    <!-- Outer circular cadence arc (300-degree emerald sweep, open upper-right) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M79,54 A25,25 0 1,1 66.5,32.35"
+        android:strokeWidth="4.6"
+        android:strokeColor="#34D399"
+        android:strokeLineCap="round" />
+
+    <!-- Cadence beat node centered in the arc gap -->
+    <path
+        android:fillColor="#A7F3D0"
+        android:pathData="M75.65,38.5 A3,3 0 1,0 75.65,44.5 A3,3 0 1,0 75.65,38.5 Z" />
+
+    <!-- Currency vertical stem -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,41.2 L54,66.8"
+        android:strokeWidth="2.6"
+        android:strokeColor="#34D399"
+        android:strokeLineCap="round" />
+
+    <!-- Crisp geometric S currency glyph -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M59,47.4 C58.2,45.4 56.4,44.5 54,44.5 C50.8,44.5 48.6,46.5 48.6,49.25 C48.6,52 50.8,53.3 54,54 C57.2,54.7 59.4,56 59.4,58.75 C59.4,61.5 57.2,63.5 54,63.5 C51.6,63.5 49.8,62.6 49,60.6"
+        android:strokeWidth="3.3"
+        android:strokeColor="#ECFDF5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Distinct Wear OS Watch Badge in Bottom-Right (inside safe mask area) -->
+    <!-- Badge Background Disc -->
+    <path
+        android:fillColor="#0D3327"
+        android:pathData="M72,61 A11,11 0 1,0 72,83 A11,11 0 1,0 72,61 Z"
+        android:strokeWidth="1.8"
+        android:strokeColor="#34D399" />
+
+    <!-- Top Watch Strap -->
+    <path
+        android:fillColor="#A7F3D0"
+        android:pathData="M70.5,62 h3 v3 h-3 z" />
+
+    <!-- Bottom Watch Strap -->
+    <path
+        android:fillColor="#A7F3D0"
+        android:pathData="M70.5,79 h3 v3 h-3 z" />
+
+    <!-- Watch Case Body -->
+    <path
+        android:fillColor="#0A1411"
+        android:pathData="M68,65 h8 a1.5,1.5 0 0,1 1.5,1.5 v11 a1.5,1.5 0 0,1 -1.5,1.5 h-8 a1.5,1.5 0 0,1 -1.5,-1.5 v-11 a1.5,1.5 0 0,1 1.5,-1.5 z"
+        android:strokeWidth="1.6"
+        android:strokeColor="#ECFDF5" />
+
+    <!-- Side Crown Button -->
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M79,70.5 h1.5 v3 h-1.5 z" />
+
+    <!-- Watch Display Screen -->
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M69,67 h6 v10 h-6 z" />
+
+    <!-- Watch Screen Hands -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M72,72 L72,69.5 M72,72 L74,72"
+        android:strokeWidth="1.2"
+        android:strokeColor="#0D3327"
+        android:strokeLineCap="round" />
+</vector>

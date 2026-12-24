@@ -1,0 +1,54 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Top cap bar -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M5.4,3.4H18.6"
+        android:strokeWidth="1.7"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Bottom cap bar -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M5.4,20.6H18.6"
+        android:strokeWidth="1.7"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Left curved hourglass bulb -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M6.8,3.4V5.8C6.8,8.3 8.8,10.2 10.3,11.6C10.55,11.82 10.55,12.18 10.3,12.4C8.8,13.8 6.8,15.7 6.8,18.2V20.6"
+        android:strokeWidth="1.7"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Right curved hourglass bulb -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M17.2,3.4V5.8C17.2,8.3 15.2,10.2 13.7,11.6C13.45,11.82 13.45,12.18 13.7,12.4C15.2,13.8 17.2,15.7 17.2,18.2V20.6"
+        android:strokeWidth="1.7"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Upper chamber sand line fine accent -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M9.4,7.4H14.6"
+        android:strokeWidth="1.4"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Falling sand grain focal dot -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12.0,14.2m-0.75,0a0.75,0.75 0,1 1,1.5 0a0.75,0.75 0,1 1,-1.5 0" />
+    <!-- Bottom chamber settled sand mound -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9.2,18.8C10.2,17.2 11.1,16.5 12.0,16.5C12.9,16.5 13.8,17.2 14.8,18.8Z" />
+</vector>

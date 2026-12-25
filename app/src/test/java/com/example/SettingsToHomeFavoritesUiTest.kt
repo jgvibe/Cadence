@@ -3,10 +3,13 @@ package com.example
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -28,6 +31,7 @@ import com.example.ui.BudgetUiState
 import com.example.ui.BudgetViewModel
 import com.example.ui.COMBINED_PILL_ID
 import com.example.ui.home.HomeScreen
+import com.example.ui.navigation.SettingsGearButton
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.theme.CadenceTheme
 import java.time.YearMonth
@@ -94,7 +98,8 @@ class SettingsToHomeFavoritesUiTest {
 
     composeRule.setContent {
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-      CadenceTheme {
+      val appearance by viewModel.appearance.collectAsStateWithLifecycle()
+      CadenceTheme(appearance = appearance) {
         val main = uiState as? BudgetUiState.Main
         if (main != null) {
           Box(modifier = Modifier.fillMaxSize()) {
@@ -119,9 +124,18 @@ class SettingsToHomeFavoritesUiTest {
               onAddFavorite = viewModel::addFavorite,
               onUndoTransaction = viewModel::undoTransaction,
               onDismissFeedbackDialog = viewModel::dismissFeedbackDialog,
-              onOpenSettings = viewModel::openSettings,
               modifier = Modifier.fillMaxSize(),
             )
+
+            if (!main.isSettingsOpen) {
+              SettingsGearButton(
+                onClick = viewModel::openSettings,
+                appearance = appearance,
+                modifier = Modifier
+                  .align(Alignment.BottomEnd)
+                  .padding(end = 16.dp, bottom = 4.dp),
+              )
+            }
 
             if (main.isSettingsOpen) {
               Surface(

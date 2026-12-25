@@ -18,7 +18,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -59,6 +58,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.alerts.DmzAlertContract
+import com.example.domain.WatchtowerStage1Helper
 import com.example.model.NavPillMode
 import com.example.model.ThemeMode
 import com.example.ui.BudgetUiState
@@ -70,9 +70,11 @@ import com.example.ui.dmz.RecurringWizardOverlay
 import com.example.ui.history.HistoryScreen
 import com.example.ui.home.HomeScreen
 import com.example.ui.navigation.FloatingNavPill
+import com.example.ui.navigation.SettingsGearButton
 import com.example.ui.onboarding.OnboardingScreen
 import com.example.ui.rollover.MonthRolloverDialog
 import com.example.ui.settings.SettingsScreen
+import com.example.ui.theme.CadenceAppearance
 import com.example.ui.theme.CadenceTheme
 import com.example.util.CurrencyFormatter
 import com.example.widget.WidgetLaunchContract
@@ -92,11 +94,9 @@ class MainActivity : ComponentActivity() {
     )
     setContent {
       val appearance by viewModel.appearance.collectAsStateWithLifecycle()
-      val systemDark = isSystemInDarkTheme()
       val isDark = when (appearance.themeMode) {
         ThemeMode.OLED_BLACK, ThemeMode.SOFT_DARK -> true
         ThemeMode.LIGHT -> false
-        ThemeMode.SYSTEM -> systemDark
       }
 
       // Sync system status/navigation bar icon brightness live when theme mode changes
@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
         CadenceApp(
           uiState = uiState,
           viewModel = viewModel,
+          appearance = appearance,
         )
       }
     }
@@ -174,6 +175,7 @@ class MainActivity : ComponentActivity() {
 private fun CadenceApp(
   uiState: BudgetUiState,
   viewModel: BudgetViewModel,
+  appearance: CadenceAppearance,
 ) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
@@ -204,6 +206,7 @@ private fun CadenceApp(
     }
 
     is BudgetUiState.Main -> {
+      val recentNotifications by viewModel.recentNotifications.collectAsStateWithLifecycle()
       val pagerState = rememberPagerState(
         initialPage = uiState.selectedTab.ordinal,
         pageCount = { MainTab.entries.size },
@@ -401,8 +404,15 @@ private fun CadenceApp(
                   onAddFavorite = viewModel::addFavorite,
                   onUndoTransaction = viewModel::undoTransaction,
                   onDismissFeedbackDialog = viewModel::dismissFeedbackDialog,
-                  onOpenSettings = viewModel::openSettings,
                   onOpenRecurringWizard = viewModel::openRecurringWizard,
+                  onOpenWatchtower = viewModel::openNotificationRules,
+                  watchtowerWaiting = uiState.data.activeParkedNotifications.isNotEmpty() ||
+                    recentNotifications.any { item ->
+                      WatchtowerStage1Helper.shouldOfferNearMatchPrompt(
+                        item = item,
+                        parkedItems = uiState.data.activeParkedNotifications,
+                      )
+                    },
                   onNavigateToDmz = { viewModel.selectTab(MainTab.DMZ) },
                   onConsumeOpenFavoritesRequest = viewModel::consumeOpenFavoritesRequest,
                   onSheetOpenChange = { homeSheetOpen = it },
@@ -474,7 +484,6 @@ private fun CadenceApp(
                   onDismissBackupError = viewModel::dismissBackupError,
                   onResetOnboarding = viewModel::resetOnboarding,
                   onBack = viewModel::closeSettings,
-                  onOpenWizardWatch = viewModel::openNotificationRules,
                   onUpdateDmzAlertsEnabled = viewModel::updateDmzAlertsEnabled,
                   onUpdateDmzAlertThreeDaysBefore = viewModel::updateDmzAlertThreeDaysBefore,
                   onUpdateDmzAlertDayOf = viewModel::updateDmzAlertDayOf,
@@ -510,25 +519,41 @@ private fun CadenceApp(
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(120)),
           ) {
-            FloatingNavPill(
-              currentPage = if (uiState.isSettingsOpen || uiState.isNotificationRulesOpen) -1 else pagerState.currentPage,
-              mode = uiState.data.settings.navPillMode,
-              onSelectPage = { target ->
-                val targetTab = MainTab.entries.getOrNull(target) ?: return@FloatingNavPill
-                if (uiState.isSettingsOpen || uiState.isNotificationRulesOpen) {
-                  viewModel.closeNotificationRules()
-                  viewModel.closeSettings()
-                  viewModel.selectTab(targetTab)
-                  coroutineScope.launch {
-                    pagerState.scrollToPage(target)
+            Box(modifier = Modifier.fillMaxWidth()) {
+              FloatingNavPill(
+                currentPage = if (uiState.isSettingsOpen || uiState.isNotificationRulesOpen) -1 else pagerState.currentPage,
+                mode = uiState.data.settings.navPillMode,
+                onSelectPage = { target ->
+                  val targetTab = MainTab.entries.getOrNull(target) ?: return@FloatingNavPill
+                  if (uiState.isSettingsOpen || uiState.isNotificationRulesOpen) {
+                    viewModel.closeNotificationRules()
+                    viewModel.closeSettings()
+                    viewModel.selectTab(targetTab)
+                    coroutineScope.launch {
+                      pagerState.scrollToPage(target)
+                    }
+                  } else {
+                    coroutineScope.launch {
+                      pagerState.animateScrollToPage(target)
+                    }
                   }
-                } else {
-                  coroutineScope.launch {
-                    pagerState.animateScrollToPage(target)
-                  }
-                }
-              },
-            )
+                },
+              )
+              if (!uiState.isSettingsOpen || uiState.isNotificationRulesOpen) {
+                SettingsGearButton(
+                  onClick = {
+                    if (uiState.isNotificationRulesOpen) {
+                      viewModel.closeNotificationRules()
+                    }
+                    viewModel.openSettings()
+                  },
+                  appearance = appearance,
+                  modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 16.dp),
+                )
+              }
+            }
           }
         }
 

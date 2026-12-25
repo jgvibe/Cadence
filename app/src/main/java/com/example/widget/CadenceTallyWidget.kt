@@ -490,33 +490,46 @@ object TallyWidgetMutations {
     timestampEpochMillis: Long = System.currentTimeMillis(),
   ): Boolean {
     if (amountCents <= 0L) return false
-    val currentData = repository.load()
-    val updatedEntries = TallyEngine.addEntry(
-      entries = currentData.tallyEntries,
-      amountCents = amountCents,
-      currentYearMonth = currentYearMonth,
-      timestampEpochMillis = timestampEpochMillis,
-    )
-    if (updatedEntries === currentData.tallyEntries) return false
-    repository.save(currentData.copy(tallyEntries = updatedEntries))
-    return true
+    var appended = false
+    repository.mutate { currentData ->
+      val updatedEntries = TallyEngine.addEntry(
+        entries = currentData.tallyEntries,
+        amountCents = amountCents,
+        currentYearMonth = currentYearMonth,
+        timestampEpochMillis = timestampEpochMillis,
+      )
+      if (updatedEntries === currentData.tallyEntries) {
+        currentData
+      } else {
+        appended = true
+        currentData.copy(tallyEntries = updatedEntries)
+      }
+    }
+    return appended
   }
 
   suspend fun undoCurrentMonth(
     repository: LocalJsonRepository,
     currentYearMonth: YearMonth = YearMonth.now(),
   ): Boolean {
-    val currentData = repository.load()
-    if (!TallyEngine.canUndoCurrentMonth(currentData.tallyEntries, currentYearMonth)) {
-      return false
+    var undone = false
+    repository.mutate { currentData ->
+      if (!TallyEngine.canUndoCurrentMonth(currentData.tallyEntries, currentYearMonth)) {
+        currentData
+      } else {
+        val updatedEntries = TallyEngine.undoLastInMonth(
+          entries = currentData.tallyEntries,
+          currentYearMonth = currentYearMonth,
+        )
+        if (updatedEntries.size == currentData.tallyEntries.size) {
+          currentData
+        } else {
+          undone = true
+          currentData.copy(tallyEntries = updatedEntries)
+        }
+      }
     }
-    val updatedEntries = TallyEngine.undoLastInMonth(
-      entries = currentData.tallyEntries,
-      currentYearMonth = currentYearMonth,
-    )
-    if (updatedEntries.size == currentData.tallyEntries.size) return false
-    repository.save(currentData.copy(tallyEntries = updatedEntries))
-    return true
+    return undone
   }
 }
 

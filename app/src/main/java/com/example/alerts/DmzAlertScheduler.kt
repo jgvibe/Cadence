@@ -273,6 +273,7 @@ object DmzAlertScheduler {
       .setContentText("Not enough funds in $accountName · Tap to open The DMZ")
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(NotificationCompat.CATEGORY_REMINDER)
+      .setDefaults(NotificationCompat.DEFAULT_ALL)
       .setAutoCancel(true)
       .setContentIntent(returnPendingIntent)
       .build()

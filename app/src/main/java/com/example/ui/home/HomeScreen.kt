@@ -18,38 +18,36 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.CellTower
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.LocalOffer
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -68,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -75,6 +74,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -89,6 +89,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -140,8 +141,9 @@ fun HomeScreen(
   onAddFavorite: (String, TransactionType, String, String?, String?, Long, String) -> FavoriteMutationResult,
   onUndoTransaction: (String) -> Unit,
   onDismissFeedbackDialog: () -> Unit,
-  onOpenSettings: () -> Unit,
   onOpenRecurringWizard: () -> Unit = {},
+  onOpenWatchtower: () -> Unit = {},
+  watchtowerWaiting: Boolean = false,
   onNavigateToDmz: () -> Unit = {},
   onConsumeOpenFavoritesRequest: () -> Unit = {},
   onSheetOpenChange: (Boolean) -> Unit = {},
@@ -208,32 +210,12 @@ fun HomeScreen(
         .padding(top = 8.dp, bottom = 10.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      // 1. Account Switcher Pills + Combined + Top-right Settings Gear
-      Row(
+      // 1. Account Switcher Pills + Combined
+      AccountPillStrip(
+        state = state,
+        onSelectPill = onSelectAccountPill,
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        AccountPillStrip(
-          state = state,
-          onSelectPill = onSelectAccountPill,
-          modifier = Modifier.weight(1f),
-        )
-        IconButton(
-          onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onOpenSettings()
-          },
-          modifier = Modifier.testTag("home_settings_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.Settings,
-            contentDescription = stringResource(R.string.nav_settings),
-            tint = tokens.textSecondary,
-            modifier = Modifier.size(22.dp),
-          )
-        }
-      }
+      )
 
       // 2. Compact Live Status Bar (+ "Logging to" chip when Combined is selected)
       CompactLiveStatusStrip(
@@ -308,7 +290,7 @@ fun HomeScreen(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Compact action pill strip: conditional "(!)" DMZ alert pill + Favorites + EventRepeat trigger
+        // Compact action pill strip: optional DMZ alert, then Favorites, Wizard, Watchtower
         Row(
           modifier = Modifier.heightIn(min = 48.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -410,6 +392,60 @@ fun HomeScreen(
                 tint = cs.primary,
                 modifier = Modifier.size(18.dp),
               )
+            }
+          }
+
+          val watchtowerCd = stringResource(R.string.cd_open_watchtower)
+          Box(
+            modifier = Modifier
+              .minimumInteractiveComponentSize()
+              .semantics(mergeDescendants = true) {
+                contentDescription = watchtowerCd
+                role = Role.Button
+              }
+              .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onOpenWatchtower()
+              }
+              .testTag("numpad_watchtower_button"),
+          ) {
+            Surface(
+              shape = tokens.chipShape,
+              color = cs.surfaceContainer,
+              border = tokens.chipBorder(selected = false),
+              modifier = Modifier
+                .align(Alignment.Center)
+                .clip(tokens.chipShape),
+            ) {
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.CellTower,
+                  contentDescription = null,
+                  tint = cs.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+            if (watchtowerWaiting) {
+              Box(
+                modifier = Modifier
+                  .align(Alignment.TopEnd)
+                  .size(16.dp)
+                  .clip(CircleShape)
+                  .background(tokens.statusAmber)
+                  .testTag("watchtower_waiting_bang"),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text(
+                  text = "!",
+                  color = Color.Black,
+                  fontSize = 10.sp,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
             }
           }
         }
@@ -702,30 +738,59 @@ private fun AccountPillStrip(
   onSelectPill: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  LazyRow(
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-    modifier = modifier.testTag("account_pill_strip"),
+  val density = LocalDensity.current
+  val accountMeasureKey = state.data.accounts.joinToString(separator = "|") { "${it.id}:${it.name}" } +
+    "|${state.selectedPillId}"
+  var equalAccountPillWidth by remember(accountMeasureKey) { mutableStateOf<Dp?>(null) }
+  val measuredAccountPillWidths = remember(accountMeasureKey) { mutableMapOf<String, Dp>() }
+
+  Row(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(horizontal = 4.dp, vertical = 2.dp)
+      .testTag("account_pill_strip"),
+    verticalAlignment = Alignment.CenterVertically,
   ) {
-    items(state.data.accounts, key = { it.id }) { account ->
-      val selected = state.selectedPillId == account.id
-      AccountPill(
-        label = account.name,
-        role = account.role,
-        selected = selected,
-        onClick = { onSelectPill(account.id) },
-        modifier = Modifier.testTag("account_pill_${account.name.lowercase().replace(" ", "_")}"),
-      )
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      state.data.accounts.forEach { account ->
+        val selected = state.selectedPillId == account.id
+        AccountPill(
+          label = account.name,
+          role = account.role,
+          selected = selected,
+          onClick = { onSelectPill(account.id) },
+          fillWidth = equalAccountPillWidth != null,
+          modifier = Modifier
+            .testTag("account_pill_${account.name.lowercase().replace(" ", "_")}")
+            .then(
+              equalAccountPillWidth?.let { Modifier.width(it) } ?: Modifier,
+            )
+            .onSizeChanged { size ->
+              if (equalAccountPillWidth == null) {
+                measuredAccountPillWidths[account.id] = with(density) { size.width.toDp() }
+                if (measuredAccountPillWidths.size == state.data.accounts.size) {
+                  equalAccountPillWidth = measuredAccountPillWidths.values.maxOrNull()
+                }
+              }
+            },
+        )
+      }
     }
-    item(key = COMBINED_PILL_ID) {
-      AccountPill(
-        label = stringResource(R.string.pill_combined),
-        role = null,
-        selected = state.isCombinedSelected,
-        onClick = { onSelectPill(COMBINED_PILL_ID) },
-        modifier = Modifier.testTag("account_pill_combined"),
-      )
-    }
+    Spacer(
+      modifier = Modifier
+        .weight(1f)
+        .widthIn(min = 16.dp),
+    )
+    AccountPill(
+      label = stringResource(R.string.pill_combined),
+      role = null,
+      selected = state.isCombinedSelected,
+      onClick = { onSelectPill(COMBINED_PILL_ID) },
+      modifier = Modifier.testTag("account_pill_combined"),
+    )
   }
 }
 
@@ -736,6 +801,7 @@ private fun AccountPill(
   selected: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  fillWidth: Boolean = false,
 ) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
@@ -823,15 +889,23 @@ private fun AccountPill(
       .clip(tokens.chipShape)
       .clickable(onClick = onClick),
   ) {
-    Text(
-      text = label,
-      style = MaterialTheme.typography.labelLarge.copy(
-        color = animatedContent,
-        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-      ),
-      maxLines = 1,
-      modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-    )
+    Box(
+      contentAlignment = Alignment.Center,
+      modifier = Modifier
+        .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier)
+        .padding(horizontal = 16.dp, vertical = 9.dp),
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge.copy(
+          color = animatedContent,
+          fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        ),
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
   }
 }
 
@@ -1498,6 +1572,8 @@ private fun CompactContextChip(
   }
 }
 
+private val NumpadCellHeight = 58.dp
+
 @Composable
 private fun CalculatorNumpad(
   onDigit: (Char) -> Unit,
@@ -1508,6 +1584,11 @@ private fun CalculatorNumpad(
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
   val gridLineColor = cs.primary.copy(alpha = if (tokens.isDark) 0.35f else 0.32f)
+  val semanticFillAlpha = if (tokens.isDark) 0.14f else 0.10f
+  val decimalFill = (if (tokens.isDark) Color(0xFF93C5FD) else Color(0xFF1E3A8A))
+    .copy(alpha = semanticFillAlpha)
+  val backspaceFill = (if (tokens.isDark) Color(0xFFFCA5A5) else Color(0xFF7F1D1D))
+    .copy(alpha = semanticFillAlpha)
 
   val rows = listOf(
     listOf('1', '2', '3'),
@@ -1521,36 +1602,39 @@ private fun CalculatorNumpad(
       .drawBehind {
         val thickness = 1.dp.toPx().roundToInt().coerceAtLeast(1).toFloat()
         val half = thickness / 2f
+        val edgeInset = 1.dp.toPx()
+        val vx0 = edgeInset
         val vx1 = (size.width / 3f - half).roundToInt().toFloat()
         val vx2 = (size.width * 2f / 3f - half).roundToInt().toFloat()
+        val vx3 = (size.width - edgeInset - thickness).coerceAtLeast(vx0)
         val hLines = floatArrayOf(
+          0f,
           (size.height / 4f - half).roundToInt().toFloat(),
           (size.height * 2f / 4f - half).roundToInt().toFloat(),
           (size.height * 3f / 4f - half).roundToInt().toFloat(),
+          (size.height - thickness).coerceAtLeast(0f),
         )
 
-        // Two continuous vertical hairlines spanning Row 1 top to Row 4 bottom
-        drawRect(
-          color = gridLineColor,
-          topLeft = Offset(vx1, 0f),
-          size = Size(thickness, size.height),
-        )
-        drawRect(
-          color = gridLineColor,
-          topLeft = Offset(vx2, 0f),
-          size = Size(thickness, size.height),
-        )
+        // Outer and interior vertical hairlines spanning Row 1 top to Row 4 bottom
+        listOf(vx0, vx1, vx2, vx3).forEach { x ->
+          drawRect(
+            color = gridLineColor,
+            topLeft = Offset(x, 0f),
+            size = Size(thickness, size.height),
+          )
+        }
 
-        // Three horizontal hairlines split around vertical dividers so alpha never doubles at intersections
-        val seg1Width = vx1.coerceAtLeast(0f)
+        // Horizontal hairlines split around vertical dividers so alpha never doubles at intersections
+        val seg1Start = vx0 + thickness
+        val seg1Width = (vx1 - seg1Start).coerceAtLeast(0f)
         val seg2Start = vx1 + thickness
         val seg2Width = (vx2 - seg2Start).coerceAtLeast(0f)
         val seg3Start = vx2 + thickness
-        val seg3Width = (size.width - seg3Start).coerceAtLeast(0f)
+        val seg3Width = (vx3 - seg3Start).coerceAtLeast(0f)
 
         hLines.forEach { y ->
           if (seg1Width > 0f) {
-            drawRect(color = gridLineColor, topLeft = Offset(0f, y), size = Size(seg1Width, thickness))
+            drawRect(color = gridLineColor, topLeft = Offset(seg1Start, y), size = Size(seg1Width, thickness))
           }
           if (seg2Width > 0f) {
             drawRect(color = gridLineColor, topLeft = Offset(seg2Start, y), size = Size(seg2Width, thickness))
@@ -1563,24 +1647,35 @@ private fun CalculatorNumpad(
       .testTag("calculator_numpad"),
   ) {
     rows.forEach { row ->
-      Row(modifier = Modifier.fillMaxWidth()) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(NumpadCellHeight),
+      ) {
         row.forEach { digit ->
           NumpadKey(
             label = digit.toString(),
             onClick = { onDigit(digit) },
             modifier = Modifier
               .weight(1f)
+              .fillMaxHeight()
               .testTag("numpad_key_$digit"),
           )
         }
       }
     }
-    Row(modifier = Modifier.fillMaxWidth()) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(NumpadCellHeight),
+    ) {
       NumpadKey(
         label = ".",
         onClick = onDecimal,
+        idleFill = decimalFill,
         modifier = Modifier
           .weight(1f)
+          .fillMaxHeight()
           .testTag("numpad_key_decimal"),
       )
       NumpadKey(
@@ -1588,13 +1683,16 @@ private fun CalculatorNumpad(
         onClick = { onDigit('0') },
         modifier = Modifier
           .weight(1f)
+          .fillMaxHeight()
           .testTag("numpad_key_0"),
       )
       NumpadCell(
         onClick = onBackspace,
         onLongClick = onClear,
+        idleFill = backspaceFill,
         modifier = Modifier
           .weight(1f)
+          .fillMaxHeight()
           .testTag("numpad_key_backspace"),
       ) {
         Icon(
@@ -1613,12 +1711,14 @@ private fun NumpadKey(
   label: String,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  idleFill: Color? = null,
 ) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
 
   NumpadCell(
     onClick = onClick,
+    idleFill = idleFill,
     modifier = modifier,
   ) {
     Text(
@@ -1639,6 +1739,7 @@ private fun NumpadCell(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   onLongClick: (() -> Unit)? = null,
+  idleFill: Color? = null,
   content: @Composable () -> Unit,
 ) {
   val cs = MaterialTheme.colorScheme
@@ -1649,7 +1750,7 @@ private fun NumpadCell(
     targetValue = if (isPressed) {
       cs.primary.copy(alpha = if (tokens.isDark) 0.14f else 0.10f)
     } else {
-      Color.Transparent
+      idleFill ?: Color.Transparent
     },
     animationSpec = tween(durationMillis = if (isPressed) 0 else 120),
     label = "numpad_cell_highlight",
@@ -1673,7 +1774,7 @@ private fun NumpadCell(
   Box(
     contentAlignment = Alignment.Center,
     modifier = modifier
-      .height(58.dp)
+      .height(NumpadCellHeight)
       .clipToBounds()
       .background(pressedBg)
       .then(touchModifier),

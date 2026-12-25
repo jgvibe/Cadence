@@ -94,14 +94,14 @@ private enum class WearRoute {
   PERMISSION_RECHECK,
 }
 
-private data class WearAccentColors(
+internal data class WearAccentColors(
   val primary: Color,
   val onPrimary: Color,
   val primaryContainer: Color,
   val onPrimaryContainer: Color,
 )
 
-private fun resolveWearAccent(
+internal fun resolveWearAccent(
   themeSpec: WatchThemeSpec,
   isDark: Boolean,
 ): WearAccentColors {
@@ -145,6 +145,21 @@ private fun resolveWearAccent(
       WearAccentColors(Color(0xFFF59E0B), Color(0xFF261600), Color(0xFF3D2503), Color(0xFFFDE68A))
     } else {
       WearAccentColors(Color(0xFFD97706), Color(0xFFFFFFFF), Color(0xFFFEF3C7), Color(0xFF78350F))
+    }
+    WatchAccentPreset.COBALT -> if (isDark) {
+      WearAccentColors(Color(0xFF3B82F6), Color(0xFFFFFFFF), Color(0xFF0F274F), Color(0xFFBFDBFE))
+    } else {
+      WearAccentColors(Color(0xFF1D4ED8), Color(0xFFFFFFFF), Color(0xFFDBEAFE), Color(0xFF1E3A8A))
+    }
+    WatchAccentPreset.MAGENTA -> if (isDark) {
+      WearAccentColors(Color(0xFFE879F9), Color(0xFF3B0764), Color(0xFF4A044E), Color(0xFFF5D0FE))
+    } else {
+      WearAccentColors(Color(0xFFC026D3), Color(0xFFFFFFFF), Color(0xFFFAE8FF), Color(0xFF86198F))
+    }
+    WatchAccentPreset.LIME -> if (isDark) {
+      WearAccentColors(Color(0xFFA3E635), Color(0xFF1A2E05), Color(0xFF243B0B), Color(0xFFD9F99D))
+    } else {
+      WearAccentColors(Color(0xFF4D7C0F), Color(0xFFFFFFFF), Color(0xFFECFCCB), Color(0xFF365314))
     }
   }
 }

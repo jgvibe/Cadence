@@ -71,6 +71,21 @@ val AmberOnPrimaryDark = Color(0xFF261600)
 val AmberContainerDark = Color(0xFF3D2503)
 val AmberOnContainerDark = Color(0xFFFDE68A)
 
+val CobaltPrimaryDark = Color(0xFF3B82F6)
+val CobaltOnPrimaryDark = Color(0xFFFFFFFF)
+val CobaltContainerDark = Color(0xFF0F274F)
+val CobaltOnContainerDark = Color(0xFFBFDBFE)
+
+val MagentaPrimaryDark = Color(0xFFE879F9)
+val MagentaOnPrimaryDark = Color(0xFF3B0764)
+val MagentaContainerDark = Color(0xFF4A044E)
+val MagentaOnContainerDark = Color(0xFFF5D0FE)
+
+val LimePrimaryDark = Color(0xFFA3E635)
+val LimeOnPrimaryDark = Color(0xFF1A2E05)
+val LimeContainerDark = Color(0xFF243B0B)
+val LimeOnContainerDark = Color(0xFFD9F99D)
+
 // Accent Presets — Light Mode
 val EmeraldPrimaryLight = Color(0xFF059669)
 val EmeraldOnPrimaryLight = Color(0xFFFFFFFF)
@@ -96,6 +111,21 @@ val AmberPrimaryLight = Color(0xFFD97706)
 val AmberOnPrimaryLight = Color(0xFFFFFFFF)
 val AmberContainerLight = Color(0xFFFEF3C7)
 val AmberOnContainerLight = Color(0xFF78350F)
+
+val CobaltPrimaryLight = Color(0xFF1D4ED8)
+val CobaltOnPrimaryLight = Color(0xFFFFFFFF)
+val CobaltContainerLight = Color(0xFFDBEAFE)
+val CobaltOnContainerLight = Color(0xFF1E3A8A)
+
+val MagentaPrimaryLight = Color(0xFFC026D3)
+val MagentaOnPrimaryLight = Color(0xFFFFFFFF)
+val MagentaContainerLight = Color(0xFFFAE8FF)
+val MagentaOnContainerLight = Color(0xFF86198F)
+
+val LimePrimaryLight = Color(0xFF4D7C0F)
+val LimeOnPrimaryLight = Color(0xFFFFFFFF)
+val LimeContainerLight = Color(0xFFECFCCB)
+val LimeOnContainerLight = Color(0xFF365314)
 
 // Role Badges
 val SlateNeeds = Color(0xFF94A3B8)
@@ -146,6 +176,9 @@ val SwatchCrimson = CrimsonPrimaryDark
 val SwatchCyan = CyanPrimaryDark
 val SwatchViolet = VioletPrimaryDark
 val SwatchAmber = AmberPrimaryDark
+val SwatchCobalt = CobaltPrimaryDark
+val SwatchMagenta = MagentaPrimaryDark
+val SwatchLime = LimePrimaryDark
 
 // Categorical Chart Palette (8 clearly distinct hues, independent of UI accent)
 val CategoryChartPaletteDark = listOf(

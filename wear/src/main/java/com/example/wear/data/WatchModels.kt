@@ -35,11 +35,9 @@ object WatchSyncContract {
   const val SCHEMA_VERSION = 4
 
   const val CAPABILITY_PHONE_APP = "cadence_phone_app"
-  const val CAPABILITY_WATCH_APP = "cadence_watch_app"
 
   const val PATH_STS = "/cadence/sts"
   const val PATH_REQUEST_SYNC = "/cadence/request_sync"
-  const val PATH_PING = "/cadence/ping"
   const val PATH_PONG = "/cadence/pong"
   const val PATH_ENTRIES = "/cadence/entries"
   const val PATH_QUEUE_FLUSH = "/cadence/queue_flush"
@@ -114,7 +112,22 @@ enum class WatchAccentPreset {
   CYAN,
   VIOLET,
   AMBER,
+  COBALT,
+  MAGENTA,
+  LIME,
   DYNAMIC_WALLPAPER,
+  ;
+
+  companion object {
+    fun parse(raw: String?): WatchAccentPreset {
+      val name = raw?.trim().orEmpty()
+      if (name.isEmpty()) return EMERALD
+      return entries.firstOrNull { it.name == name } ?: run {
+        WatchSyncDiagnostics.warn("watch_unknown_accent", "name=$name")
+        EMERALD
+      }
+    }
+  }
 }
 
 data class WatchThemeSpec(

@@ -41,4 +41,6 @@
     <string name="wear_notif_synced_body">Synced %1$d queued wrist entry(s) to phone.</string>
     <string name="wear_notif_blocked_title">Entry blocked on phone</string>
     <string name="wear_notif_blocked_body">%1$d wrist entry exceeded available account balance.</string>
+    <string name="wear_notif_mixed_title">Cadence sync update</string>
+    <string name="wear_notif_mixed_body">Synced %1$d, blocked %2$d wrist entry(s).</string>
 </resources>

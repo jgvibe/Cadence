@@ -8,6 +8,7 @@ import com.example.data.LocalJsonRepository
 import com.example.data.RecentNotificationStore
 import com.example.domain.AccountMutationResult
 import com.example.domain.AnalyticsGroup
+import com.example.domain.BudgetDataRebase
 import com.example.domain.AnalyticsPeriod
 import com.example.domain.BriefSnapshot
 import com.example.domain.BudgetEntryRules
@@ -54,11 +55,13 @@ import com.example.model.FavoriteEntry
 import com.example.model.NavPillMode
 import com.example.model.NeedsBudgetSummary
 import com.example.model.NotificationActionType
+import com.example.model.NotificationRule
 import com.example.model.RecentNotificationItem
 import com.example.model.ThemeMode
 import com.example.model.Transaction
 import com.example.model.TransactionType
 import com.example.model.WatchtowerHistoryEntry
+import com.example.model.WatchtowerRuleReplayPreview
 import com.example.model.WantsBudgetStatus
 import com.example.model.WantsBudgetSummary
 import com.example.ui.dmz.RecurringWizardSubmission
@@ -68,8 +71,10 @@ import com.example.wear.WearSyncManager
 import com.example.widget.WidgetLaunchAction
 import com.example.widget.WidgetRolloverScheduler
 import com.example.widget.WidgetUpdater
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToLong
@@ -252,6 +257,7 @@ sealed interface BudgetUiState {
     val wizardInitialAmountCents: Long = 0L,
     val wizardInitialAccountId: String = "",
     val wizardInitialCategoryId: String? = null,
+    val ruleReplayPreview: WatchtowerRuleReplayPreview? = null,
   ) : BudgetUiState {
     val isCombinedSelected: Boolean
       get() = selectedPillId == COMBINED_PILL_ID
@@ -338,8 +344,18 @@ class BudgetViewModel(
   private var tallyHistoryRequestCounter = 0L
   private var pendingWidgetAction: WidgetLaunchAction? = null
   private var pendingOpenDmz: Boolean = false
+  private var pendingCaughtNotificationId: String? = null
   private var lastFavoriteLogAtMs = 0L
   private var favoriteLogInFlight = false
+  private var pendingWatchtowerOneTime = false
+  private var pendingOneTimeRecentId: String? = null
+  private var pendingOneTimePackage: String? = null
+  private var pendingOneTimeTitle: String? = null
+  private var pendingOneTimeBody: String? = null
+  private var pendingReplayRule: NotificationRule? = null
+
+  private val _watchtowerTab = MutableStateFlow("RULES")
+  val watchtowerTab: StateFlow<String> = _watchtowerTab.asStateFlow()
   private var dmzRefreshInFlight = false
   private var dmzSyncCounter = 0L
 
@@ -382,11 +398,17 @@ class BudgetViewModel(
         }
         val pending = pendingWidgetAction
         pendingWidgetAction = null
+        val pendingCaughtId = pendingCaughtNotificationId
+        pendingCaughtNotificationId = null
         val resolvedMain = if (pending != null) applyWidgetAction(baseMain, pending) else baseMain
         _uiState.value = maybeAttachRolloverDialog(resolvedMain)
+        if (!pendingCaughtId.isNullOrEmpty()) {
+          handleCaughtNotification(pendingCaughtId)
+        }
       } else {
         pendingWidgetAction = null
         pendingOpenDmz = false
+        pendingCaughtNotificationId = null
         _uiState.value = createInitialOnboardingState(
           wantsKeepPercent = data.settings.wantsKeepPercent,
         )
@@ -881,6 +903,7 @@ class BudgetViewModel(
       wizardInitialAmountCents = overrideWizardInitialAmountCents,
       wizardInitialAccountId = overrideWizardInitialAccountId,
       wizardInitialCategoryId = overrideWizardInitialCategoryId,
+      ruleReplayPreview = previous?.ruleReplayPreview,
     )
   }
 
@@ -1006,8 +1029,7 @@ class BudgetViewModel(
           wantsKeepPercent = current.wantsKeepPercent.coerceIn(0, 100),
         ),
       )
-      repository.save(updatedData)
-      cachedData = updatedData
+      persistFreshMutation { updatedData }
       _uiState.value = buildMainState(updatedData, MainTab.HOME)
     }
   }
@@ -1341,22 +1363,35 @@ class BudgetViewModel(
           is EntryWarning.WantsKeepDipped -> null
         }
 
-        viewModelScope.launch {
-          repository.save(updatedData)
-          cachedData = updatedData
-          _uiState.value = buildMainState(
-            data = updatedData,
-            selectedTab = current.selectedTab,
-            previous = current,
-            overrideRawExpression = "",
-            overrideIsAmountPrefilled = true,
-            overrideNoteText = "",
-            overrideSelectedDate = today,
-            overrideFeedbackDialog = dialog,
-            overrideSnackbarEvent = snackbar,
-            overrideActiveCaughtNotificationId = null,
-          )
+        val returnToWatchtower = pendingWatchtowerOneTime
+        val recentId = pendingOneTimeRecentId
+        val recentPackage = pendingOneTimePackage
+        val recentTitle = pendingOneTimeTitle
+        val recentBody = pendingOneTimeBody
+        clearPendingWatchtowerOneTime()
+        if (recentId != null || recentPackage != null) {
+          runCatching {
+            RecentNotificationStore.markHandled(
+              context = getApplication(),
+              itemId = recentId,
+              packageName = recentPackage,
+              title = recentTitle,
+              body = recentBody,
+            )
+          }
         }
+        persistAndRefresh(
+          updatedData = updatedData,
+          previous = current,
+          snackbar = snackbar,
+          overrideRawExpression = "",
+          overrideIsAmountPrefilled = true,
+          overrideNoteText = "",
+          overrideSelectedDate = today,
+          overrideFeedbackDialog = dialog,
+          overrideActiveCaughtNotificationId = null,
+          overrideIsNotificationRulesOpen = if (returnToWatchtower) true else current.isNotificationRulesOpen,
+        )
       }
     }
   }
@@ -1461,23 +1496,15 @@ class BudgetViewModel(
           is EntryWarning.WantsKeepDipped -> null
         }
 
-        cachedData = updatedData
-        _uiState.value = buildMainState(
-          data = updatedData,
-          selectedTab = current.selectedTab,
+        persistAndRefresh(
+          updatedData = updatedData,
           previous = current,
+          snackbar = snackbar,
           overrideRawExpression = if (typedAmountCents != null) "" else null,
           overrideIsAmountPrefilled = if (typedAmountCents != null) true else null,
           overrideFeedbackDialog = dialog,
-          overrideSnackbarEvent = snackbar,
+          onSaveFinished = { favoriteLogInFlight = false },
         )
-        viewModelScope.launch {
-          try {
-            repository.save(updatedData)
-          } finally {
-            favoriteLogInFlight = false
-          }
-        }
         return true
       }
     }
@@ -1491,18 +1518,11 @@ class BudgetViewModel(
     val current = _uiState.value as? BudgetUiState.Main ?: return
     val result = HistoryEngine.deleteTransaction(current.data, transactionId)
     if (result is HistoryMutationResult.Success) {
-      val updatedData = result.updatedData
-      cachedData = updatedData
-      _uiState.value = buildMainState(
-        data = updatedData,
-        selectedTab = current.selectedTab,
+      persistAndRefresh(
+        updatedData = result.updatedData,
         previous = current,
-        overrideFeedbackDialog = null,
-        overrideSnackbarEvent = EntrySnackbarEvent.Undone(id = ++snackbarCounter),
+        snackbar = EntrySnackbarEvent.Undone(id = ++snackbarCounter),
       )
-      viewModelScope.launch {
-        repository.save(updatedData)
-      }
     } else {
       _uiState.value = current.copy(feedbackDialog = null)
     }
@@ -1864,18 +1884,13 @@ class BudgetViewModel(
           is EntryWarning.WantsKeepDipped -> null
         }
 
-        viewModelScope.launch {
-          repository.save(updatedData)
-          cachedData = updatedData
-          _uiState.value = buildMainState(
-            data = updatedData,
-            selectedTab = current.selectedTab,
-            previous = current,
-            overrideFeedbackDialog = dialog,
-            overrideSnackbarEvent = snackbar,
-            overrideEditingTransaction = null,
-          )
-        }
+        persistAndRefresh(
+          updatedData = updatedData,
+          previous = current,
+          snackbar = snackbar,
+          overrideFeedbackDialog = dialog,
+          overrideEditingTransaction = null,
+        )
       }
     }
   }
@@ -1949,18 +1964,13 @@ class BudgetViewModel(
           is EntryWarning.WantsKeepDipped -> null
         }
 
-        viewModelScope.launch {
-          repository.save(updatedData)
-          cachedData = updatedData
-          _uiState.value = buildMainState(
-            data = updatedData,
-            selectedTab = current.selectedTab,
-            previous = current,
-            overrideFeedbackDialog = dialog,
-            overrideSnackbarEvent = snackbar,
-            overrideEditingTransaction = null,
-          )
-        }
+        persistAndRefresh(
+          updatedData = updatedData,
+          previous = current,
+          snackbar = snackbar,
+          overrideFeedbackDialog = dialog,
+          overrideEditingTransaction = null,
+        )
       }
     }
   }
@@ -1981,17 +1991,12 @@ class BudgetViewModel(
       is HistoryMutationResult.Success -> {
         val updatedData = result.updatedData
         val snackbar = EntrySnackbarEvent.Deleted(id = ++snackbarCounter)
-        viewModelScope.launch {
-          repository.save(updatedData)
-          cachedData = updatedData
-          _uiState.value = buildMainState(
-            data = updatedData,
-            selectedTab = current.selectedTab,
-            previous = current,
-            overrideSnackbarEvent = snackbar,
-            overrideEditingTransaction = null,
-          )
-        }
+        persistAndRefresh(
+          updatedData = updatedData,
+          previous = current,
+          snackbar = snackbar,
+          overrideEditingTransaction = null,
+        )
       }
       else -> {
         _uiState.value = current.copy(editingTransaction = null)
@@ -2009,15 +2014,7 @@ class BudgetViewModel(
     val updatedData = current.data.copy(
       settings = current.data.settings.copy(wantsKeepPercent = clamped),
     )
-    cachedData = updatedData
-    _uiState.value = buildMainState(
-      data = updatedData,
-      selectedTab = current.selectedTab,
-      previous = current,
-    )
-    viewModelScope.launch {
-      repository.save(updatedData)
-    }
+    persistAndRefresh(updatedData, current)
   }
 
   // --- Stage 4.1 Appearance Actions (saved immediately on every tap) ---
@@ -2028,12 +2025,8 @@ class BudgetViewModel(
     if (newSettings == current.data.settings) return
 
     val updatedData = current.data.copy(settings = newSettings)
-    cachedData = updatedData
     syncAppearanceFromData(updatedData)
-    _uiState.value = current.copy(data = updatedData)
-    viewModelScope.launch {
-      repository.save(updatedData)
-    }
+    persistAndRefresh(updatedData, current)
   }
 
   fun updateThemeMode(mode: ThemeMode) = updateAppearance { it.copy(themeMode = mode) }
@@ -2063,11 +2056,7 @@ class BudgetViewModel(
     val updatedData = current.data.copy(
       settings = current.data.settings.copy(navPillMode = mode),
     )
-    cachedData = updatedData
-    _uiState.value = current.copy(data = updatedData)
-    viewModelScope.launch {
-      repository.save(updatedData)
-    }
+    persistAndRefresh(updatedData, current)
   }
 
   // --- DMZ Alert Settings Actions ---
@@ -2078,12 +2067,8 @@ class BudgetViewModel(
     if (newSettings == current.data.settings) return
 
     val updatedData = current.data.copy(settings = newSettings)
-    cachedData = updatedData
-    _uiState.value = current.copy(data = updatedData)
+    persistAndRefresh(updatedData, current)
     rescheduleDmzAlerts(updatedData)
-    viewModelScope.launch {
-      repository.save(updatedData)
-    }
   }
 
   fun updateDmzAlertsEnabled(enabled: Boolean) = updateDmzAlertSettings {
@@ -2228,20 +2213,15 @@ class BudgetViewModel(
       newWantsKeepPercent = dialog.selectedKeepPercent,
     )
     val startedName = dialog.summary.newMonthName
-    cachedData = updatedData
-    _uiState.value = buildMainState(
-      data = updatedData,
-      selectedTab = current.selectedTab,
+    persistAndRefresh(
+      updatedData = updatedData,
       previous = current,
-      overrideRolloverDialog = null,
-      overrideSnackbarEvent = EntrySnackbarEvent.MonthStarted(
+      snackbar = EntrySnackbarEvent.MonthStarted(
         id = ++snackbarCounter,
         monthName = startedName,
       ),
+      overrideRolloverDialog = null,
     )
-    viewModelScope.launch {
-      repository.save(updatedData)
-    }
   }
 
   // Backup & Restore
@@ -2285,21 +2265,17 @@ class BudgetViewModel(
   fun confirmBackupRestore() {
     val current = _uiState.value as? BudgetUiState.Main ?: return
     val restored = current.pendingBackupRestore ?: return
-    cachedData = restored
     syncAppearanceFromData(restored)
-    _uiState.value = buildMainState(
-      data = restored,
-      selectedTab = current.selectedTab,
+    persistAndRefresh(
+      updatedData = restored,
       previous = current,
+      snackbar = EntrySnackbarEvent.BackupRestored(id = ++snackbarCounter),
       overridePendingBackup = null,
       overrideBackupError = null,
       overrideHistoryFilter = HistoryFilterState(),
-      overrideSnackbarEvent = EntrySnackbarEvent.BackupRestored(id = ++snackbarCounter),
+      replaceEntireSnapshot = true,
     )
-    viewModelScope.launch {
-      repository.save(restored)
-      rescheduleDmzAlerts(restored)
-    }
+    rescheduleDmzAlerts(restored)
   }
 
   fun dismissBackupRestore() {
@@ -2320,17 +2296,97 @@ class BudgetViewModel(
     updatedData: BudgetData,
     previous: BudgetUiState.Main,
     snackbar: EntrySnackbarEvent? = null,
+    overrideRawExpression: String? = null,
+    overrideIsAmountPrefilled: Boolean? = null,
+    overrideNoteText: String? = null,
+    overrideSelectedDate: LocalDate? = null,
+    overrideFeedbackDialog: EntryFeedbackDialog? = null,
+    overrideRolloverDialog: RolloverDialogState? = previous.rolloverDialog,
+    overrideIsRecurringWizardOpen: Boolean = previous.isRecurringWizardOpen,
+    overrideActiveCaughtNotificationId: String? = previous.activeCaughtNotificationId,
+    overridePendingBackup: BudgetData? = previous.pendingBackupRestore,
+    overrideBackupError: String? = previous.backupErrorMessage,
+    overrideHistoryFilter: HistoryFilterState? = null,
+    overrideEditingTransaction: Transaction? = previous.editingTransaction,
+    overrideIsNotificationRulesOpen: Boolean = previous.isNotificationRulesOpen,
+    replaceEntireSnapshot: Boolean = false,
+    refreshTallyWidget: Boolean = false,
+    onSaveFinished: (() -> Unit)? = null,
   ) {
     cachedData = updatedData
     _uiState.value = buildMainState(
       data = updatedData,
       selectedTab = previous.selectedTab,
       previous = previous,
+      overrideRawExpression = overrideRawExpression,
+      overrideIsAmountPrefilled = overrideIsAmountPrefilled,
+      overrideNoteText = overrideNoteText,
+      overrideSelectedDate = overrideSelectedDate,
+      overrideFeedbackDialog = overrideFeedbackDialog,
       overrideSnackbarEvent = snackbar,
+      overrideRolloverDialog = overrideRolloverDialog,
+      overrideIsRecurringWizardOpen = overrideIsRecurringWizardOpen,
+      overrideActiveCaughtNotificationId = overrideActiveCaughtNotificationId,
+      overridePendingBackup = overridePendingBackup,
+      overrideBackupError = overrideBackupError,
+      overrideHistoryFilter = overrideHistoryFilter,
+      overrideEditingTransaction = overrideEditingTransaction,
+      overrideIsNotificationRulesOpen = overrideIsNotificationRulesOpen,
     )
     viewModelScope.launch {
-      repository.save(updatedData)
+      try {
+        val saved = repository.mutate { latest ->
+          if (replaceEntireSnapshot) {
+            updatedData
+          } else {
+            BudgetDataRebase.rebase(
+              latest = latest,
+              base = previous.data,
+              mutated = updatedData,
+            )
+          }
+        }
+        if (saved != updatedData) {
+          cachedData = saved
+          syncAppearanceFromData(saved)
+          val latestMain = _uiState.value as? BudgetUiState.Main
+          if (latestMain != null) {
+            _uiState.value = buildMainState(
+              data = saved,
+              selectedTab = latestMain.selectedTab,
+              previous = latestMain,
+              overrideRawExpression = overrideRawExpression,
+              overrideIsAmountPrefilled = overrideIsAmountPrefilled,
+              overrideNoteText = overrideNoteText,
+              overrideSelectedDate = overrideSelectedDate,
+              overrideFeedbackDialog = overrideFeedbackDialog,
+              overrideSnackbarEvent = snackbar,
+              overrideRolloverDialog = overrideRolloverDialog,
+              overrideIsRecurringWizardOpen = overrideIsRecurringWizardOpen,
+              overrideActiveCaughtNotificationId = overrideActiveCaughtNotificationId,
+              overridePendingBackup = overridePendingBackup,
+              overrideBackupError = overrideBackupError,
+              overrideHistoryFilter = overrideHistoryFilter,
+              overrideEditingTransaction = overrideEditingTransaction,
+              overrideIsNotificationRulesOpen = overrideIsNotificationRulesOpen,
+            )
+          }
+        } else {
+          cachedData = saved
+        }
+        if (refreshTallyWidget) {
+          WidgetUpdater.refreshTallyOnlySuspend(getApplication())
+        }
+      } finally {
+        onSaveFinished?.invoke()
+      }
     }
+  }
+
+  private suspend fun persistFreshMutation(transform: (BudgetData) -> BudgetData): BudgetData {
+    val saved = repository.mutate(transform)
+    cachedData = saved
+    return saved
   }
 
   // --- The DMZ (Quarantined Recurring & BNPL) Actions ---
@@ -2374,23 +2430,20 @@ class BudgetViewModel(
         intervalUnit = submission.intervalUnit,
       )
       val updatedData = finalizeData(current.data.copy(dmzItems = current.data.dmzItems + newBill))
-      cachedData = updatedData
-      _uiState.value = buildMainState(
-        data = updatedData,
-        selectedTab = current.selectedTab,
+      persistAndRefresh(
+        updatedData = updatedData,
         previous = current,
+        snackbar = EntrySnackbarEvent.Info(
+          id = ++snackbarCounter,
+          message = "Saved ${newBill.name} to The DMZ",
+        ),
         overrideRawExpression = "",
         overrideIsAmountPrefilled = true,
         overrideNoteText = "",
         overrideSelectedDate = today,
         overrideIsRecurringWizardOpen = false,
         overrideActiveCaughtNotificationId = null,
-        overrideSnackbarEvent = EntrySnackbarEvent.Info(
-          id = ++snackbarCounter,
-          message = "Saved ${newBill.name} to The DMZ",
-        ),
       )
-      viewModelScope.launch { repository.save(updatedData) }
       rescheduleDmzAlerts(updatedData)
       return
     }
@@ -2483,21 +2536,18 @@ class BudgetViewModel(
             is EntryWarning.WantsKeepDipped -> null
           }
 
-          cachedData = updatedData
-          _uiState.value = buildMainState(
-            data = updatedData,
-            selectedTab = current.selectedTab,
+          persistAndRefresh(
+            updatedData = updatedData,
             previous = current,
+            snackbar = snackbar,
             overrideRawExpression = "",
             overrideIsAmountPrefilled = true,
             overrideNoteText = "",
             overrideSelectedDate = today,
+            overrideFeedbackDialog = dialog,
             overrideIsRecurringWizardOpen = false,
             overrideActiveCaughtNotificationId = null,
-            overrideFeedbackDialog = dialog,
-            overrideSnackbarEvent = snackbar,
           )
-          viewModelScope.launch { repository.save(updatedData) }
           rescheduleDmzAlerts(updatedData)
           return
         }
@@ -2507,23 +2557,20 @@ class BudgetViewModel(
     // Send straight to DMZ (no History write)
     val newItem = plan.stagedItem ?: return
     val updatedData = finalizeData(current.data.copy(dmzItems = current.data.dmzItems + newItem))
-    cachedData = updatedData
-    _uiState.value = buildMainState(
-      data = updatedData,
-      selectedTab = current.selectedTab,
+    persistAndRefresh(
+      updatedData = updatedData,
       previous = current,
+      snackbar = EntrySnackbarEvent.Info(
+        id = ++snackbarCounter,
+        message = "Saved ${newItem.name} to The DMZ",
+      ),
       overrideRawExpression = "",
       overrideIsAmountPrefilled = true,
       overrideNoteText = "",
       overrideSelectedDate = today,
       overrideIsRecurringWizardOpen = false,
       overrideActiveCaughtNotificationId = null,
-      overrideSnackbarEvent = EntrySnackbarEvent.Info(
-        id = ++snackbarCounter,
-        message = "Saved ${newItem.name} to The DMZ",
-      ),
     )
-    viewModelScope.launch { repository.save(updatedData) }
     rescheduleDmzAlerts(updatedData)
   }
 
@@ -2590,17 +2637,14 @@ class BudgetViewModel(
           )
         }
 
-        cachedData = updatedData
-        _uiState.value = buildMainState(
-          data = updatedData,
-          selectedTab = current.selectedTab,
+        persistAndRefresh(
+          updatedData = updatedData,
           previous = current,
+          snackbar = snackbar,
           overrideFeedbackDialog = dialog,
-          overrideSnackbarEvent = snackbar,
         )
         runCatching { DmzAlertScheduler.cancelAlertsForItem(getApplication(), itemId) }
         rescheduleDmzAlerts(updatedData)
-        viewModelScope.launch { repository.save(updatedData) }
         return true
       }
     }
@@ -2667,16 +2711,14 @@ class BudgetViewModel(
 
     viewModelScope.launch {
       try {
-        val loaded = repository.load()
         val today = LocalDate.now()
-        val recomputed = DmzEngine.recomputeDerivedState(loaded.dmzItems, today)
-        val normalizedData = if (recomputed.didMutateItems) {
-          loaded.copy(dmzItems = recomputed.items)
-        } else {
-          loaded
-        }
-        if (recomputed.didMutateItems) {
-          repository.save(normalizedData)
+        val normalizedData = persistFreshMutation { loaded ->
+          val recomputed = DmzEngine.recomputeDerivedState(loaded.dmzItems, today)
+          if (recomputed.didMutateItems) {
+            loaded.copy(dmzItems = recomputed.items)
+          } else {
+            loaded
+          }
         }
         rescheduleDmzAlerts(normalizedData)
         cachedData = normalizedData
@@ -2736,9 +2778,10 @@ class BudgetViewModel(
       currentYearMonth = YearMonth.now(),
     )
     if (updatedEntries === current.data.tallyEntries) return
-    persistTallyAndRefresh(
+    persistAndRefresh(
       updatedData = current.data.copy(tallyEntries = updatedEntries),
       previous = current,
+      refreshTallyWidget = true,
     )
   }
 
@@ -2749,9 +2792,10 @@ class BudgetViewModel(
       currentYearMonth = YearMonth.now(),
     )
     if (updatedEntries.size == current.data.tallyEntries.size) return
-    persistTallyAndRefresh(
+    persistAndRefresh(
       updatedData = current.data.copy(tallyEntries = updatedEntries),
       previous = current,
+      refreshTallyWidget = true,
     )
   }
 
@@ -2763,31 +2807,17 @@ class BudgetViewModel(
       currentYearMonth = YearMonth.now(),
     )
     if (updatedEntries.size == current.data.tallyEntries.size) return
-    persistTallyAndRefresh(
+    persistAndRefresh(
       updatedData = current.data.copy(tallyEntries = updatedEntries),
       previous = current,
+      refreshTallyWidget = true,
     )
-  }
-
-  private fun persistTallyAndRefresh(
-    updatedData: BudgetData,
-    previous: BudgetUiState.Main,
-  ) {
-    cachedData = updatedData
-    _uiState.value = buildMainState(
-      data = updatedData,
-      selectedTab = previous.selectedTab,
-      previous = previous,
-    )
-    viewModelScope.launch {
-      repository.save(updatedData)
-      WidgetUpdater.refreshTallyOnlySuspend(getApplication())
-    }
   }
 
   // --- Main Navigation & Reset ---
 
   fun selectTab(tab: MainTab) {
+    clearPendingWatchtowerOneTime()
     _uiState.update { state ->
       if (state is BudgetUiState.Main) state.copy(selectedTab = tab) else state
     }
@@ -2819,15 +2849,31 @@ class BudgetViewModel(
     }
   }
 
+  fun setWatchtowerTab(tabName: String) {
+    _watchtowerTab.value = tabName
+  }
+
   fun openNotificationRules() {
+    clearPendingWatchtowerOneTime()
+    _watchtowerTab.value = "RULES"
     _uiState.update { state ->
       if (state is BudgetUiState.Main) state.copy(isNotificationRulesOpen = true) else state
     }
     viewModelScope.launch {
       val fresh = repository.load()
+      val current = _uiState.value as? BudgetUiState.Main
+      if (current != null && fresh.transactions.size < current.data.transactions.size) {
+        return@launch
+      }
       cachedData = fresh
-      _uiState.update { state ->
-        if (state is BudgetUiState.Main) state.copy(data = fresh) else state
+      val latest = _uiState.value as? BudgetUiState.Main
+      if (latest != null) {
+        _uiState.value = buildMainState(
+          data = fresh,
+          selectedTab = latest.selectedTab,
+          previous = latest,
+          overrideIsNotificationRulesOpen = true,
+        )
       }
     }
     refreshRecentNotifications()
@@ -2844,48 +2890,41 @@ class BudgetViewModel(
   }
 
   fun closeNotificationRules() {
+    dismissRuleReplayPreview()
     _uiState.update { state ->
-      if (state is BudgetUiState.Main) state.copy(isNotificationRulesOpen = false) else state
+      if (state is BudgetUiState.Main) state.copy(isNotificationRulesOpen = false, ruleReplayPreview = null) else state
     }
   }
 
   fun updateSettingsMasterNotificationToggle(enabled: Boolean) {
-    viewModelScope.launch {
-      val fresh = repository.load()
-      val updated = fresh.copy(settings = fresh.settings.copy(masterNotificationToggle = enabled))
-      cachedData = updated
-      repository.save(updated)
-      _uiState.update { state ->
-        if (state is BudgetUiState.Main) state.copy(data = updated) else state
-      }
-    }
+    updateWatchtowerSettings { it.copy(masterNotificationToggle = enabled) }
   }
 
   fun updateWatchtowerMatchNotificationMode(mode: com.example.model.WatchtowerMatchNotificationMode) {
-    viewModelScope.launch {
-      val fresh = repository.load()
-      val updated = fresh.copy(settings = fresh.settings.copy(watchtowerMatchNotificationMode = mode))
-      cachedData = updated
-      repository.save(updated)
-      _uiState.update { state ->
-        if (state is BudgetUiState.Main) state.copy(data = updated) else state
-      }
-    }
+    updateWatchtowerSettings { it.copy(watchtowerMatchNotificationMode = mode) }
   }
 
   fun updateWatchtowerAlertSoundEnabled(enabled: Boolean) {
+    updateWatchtowerSettings { it.copy(watchtowerAlertSoundEnabled = enabled) }
+  }
+
+  private fun updateWatchtowerSettings(
+    transform: (com.example.model.AppSettings) -> com.example.model.AppSettings,
+  ) {
     viewModelScope.launch {
-      val fresh = repository.load()
-      val updated = fresh.copy(settings = fresh.settings.copy(watchtowerAlertSoundEnabled = enabled))
-      cachedData = updated
-      repository.save(updated)
+      val updated = persistFreshMutation { fresh ->
+        fresh.copy(settings = transform(fresh.settings))
+      }
       _uiState.update { state ->
         if (state is BudgetUiState.Main) state.copy(data = updated) else state
       }
     }
   }
 
-  fun saveNotificationRule(rule: com.example.model.NotificationRule) {
+  fun saveNotificationRule(
+    rule: com.example.model.NotificationRule,
+    offerHistoryReplay: Boolean = false,
+  ) {
     val base = (_uiState.value as? BudgetUiState.Main)?.data ?: cachedData
     if (base != null) {
       val sanitizedRule = sanitizeRuleForData(rule, base)
@@ -2902,20 +2941,87 @@ class BudgetViewModel(
       }
     }
     viewModelScope.launch {
-      val fresh = repository.load()
-      val sanitizedRule = sanitizeRuleForData(rule, fresh)
-      val existing = fresh.notificationRules.firstOrNull { it.id == sanitizedRule.id }
-      val updatedRules = if (existing != null) {
-        fresh.notificationRules.map { if (it.id == sanitizedRule.id) sanitizedRule else it }
+      val newData = persistFreshMutation { fresh ->
+        val sanitizedRule = sanitizeRuleForData(rule, fresh)
+        val existing = fresh.notificationRules.firstOrNull { it.id == sanitizedRule.id }
+        val updatedRules = if (existing != null) {
+          fresh.notificationRules.map { if (it.id == sanitizedRule.id) sanitizedRule else it }
+        } else {
+          fresh.notificationRules + sanitizedRule
+        }
+        fresh.copy(notificationRules = updatedRules)
+      }
+      val savedRule = newData.notificationRules.firstOrNull { it.id == rule.id }
+        ?: sanitizeRuleForData(rule, newData)
+      val preview = if (offerHistoryReplay && savedRule.enabled) {
+        WatchtowerRuleEngine.replayPreview(
+          rule = savedRule,
+          items = RecentNotificationStore.loadSync(getApplication()),
+        ).takeIf { it.matchCount > 0 }
       } else {
-        fresh.notificationRules + sanitizedRule
+        null
       }
-      val newData = fresh.copy(notificationRules = updatedRules)
-      cachedData = newData
+      pendingReplayRule = if (preview != null) savedRule else null
       _uiState.update { state ->
-        if (state is BudgetUiState.Main) state.copy(data = newData) else state
+        if (state is BudgetUiState.Main) {
+          state.copy(data = newData, ruleReplayPreview = preview)
+        } else {
+          state
+        }
       }
-      repository.save(newData)
+    }
+  }
+
+  fun confirmRuleReplay() {
+    val current = _uiState.value as? BudgetUiState.Main ?: return
+    val preview = current.ruleReplayPreview ?: return
+    val rule = pendingReplayRule
+      ?: current.data.notificationRules.firstOrNull { it.id == preview.ruleId }
+      ?: return
+    viewModelScope.launch {
+      val recentItems = RecentNotificationStore.loadSync(getApplication())
+      val matches = WatchtowerRuleEngine.unhandledRecentMatches(rule, recentItems)
+        .filter { it.id in preview.itemIds.toSet() }
+      val updated = persistFreshMutation { fresh ->
+        var working = fresh
+        matches.forEach { item ->
+          working = WatchtowerRuleEngine.applySavedRuleToRecentItem(working, rule, item).first
+        }
+        working
+      }
+      runCatching {
+        RecentNotificationStore.markHandledIds(
+          context = getApplication(),
+          itemIds = matches.map { it.id },
+          matchedRuleId = rule.id,
+        )
+      }
+      pendingReplayRule = null
+      val latest = _uiState.value as? BudgetUiState.Main
+      if (latest != null) {
+        _uiState.value = buildMainState(
+          data = updated,
+          selectedTab = latest.selectedTab,
+          previous = latest.copy(ruleReplayPreview = null),
+          overrideSnackbarEvent = EntrySnackbarEvent.Info(
+            id = ++snackbarCounter,
+            message = if (matches.size == 1) {
+              "Logged 1 past match"
+            } else {
+              "Logged ${matches.size} past matches"
+            },
+          ),
+          overrideIsNotificationRulesOpen = latest.isNotificationRulesOpen,
+        )
+      }
+      refreshRecentNotifications()
+    }
+  }
+
+  fun dismissRuleReplayPreview() {
+    pendingReplayRule = null
+    _uiState.update { state ->
+      if (state is BudgetUiState.Main) state.copy(ruleReplayPreview = null) else state
     }
   }
 
@@ -2947,14 +3053,12 @@ class BudgetViewModel(
       }
     }
     viewModelScope.launch {
-      val fresh = repository.load()
-      val updatedRules = fresh.notificationRules.filterNot { it.id == ruleId }
-      val newData = fresh.copy(notificationRules = updatedRules)
-      cachedData = newData
+      val newData = persistFreshMutation { fresh ->
+        fresh.copy(notificationRules = fresh.notificationRules.filterNot { it.id == ruleId })
+      }
       _uiState.update { state ->
         if (state is BudgetUiState.Main) state.copy(data = newData) else state
       }
-      repository.save(newData)
     }
   }
 
@@ -2978,11 +3082,9 @@ class BudgetViewModel(
         timestampMillis = System.currentTimeMillis(),
         handled = false
       )
-      val fresh = repository.load()
-      val updatedList = (fresh.caughtNotifications + caught).takeLast(25)
-      val newData = fresh.copy(caughtNotifications = updatedList)
-      cachedData = newData
-      repository.save(newData)
+      val newData = persistFreshMutation { fresh ->
+        fresh.copy(caughtNotifications = (fresh.caughtNotifications + caught).takeLast(25))
+      }
       _uiState.update { state ->
         if (state is BudgetUiState.Main) state.copy(data = newData) else state
       }
@@ -2991,10 +3093,40 @@ class BudgetViewModel(
   }
 
   fun handleCaughtNotification(caughtId: String) {
-    val current = _uiState.value as? BudgetUiState.Main ?: return
-    val caught = current.data.caughtNotifications.firstOrNull { it.id == caughtId } ?: return
+    val current = _uiState.value as? BudgetUiState.Main
+    if (current == null) {
+      pendingCaughtNotificationId = caughtId
+      return
+    }
+    val caught = current.data.caughtNotifications.firstOrNull { it.id == caughtId }
+    if (caught != null) {
+      presentCaughtNotification(caught, current)
+      return
+    }
+    viewModelScope.launch {
+      val disk = repository.load()
+      val latestMain = _uiState.value as? BudgetUiState.Main ?: return@launch
+      if (disk != latestMain.data) {
+        cachedData = disk
+        syncAppearanceFromData(disk)
+        _uiState.value = buildMainState(
+          data = disk,
+          selectedTab = latestMain.selectedTab,
+          previous = latestMain,
+        )
+      }
+      val reloadedCaught = disk.caughtNotifications.firstOrNull { it.id == caughtId } ?: return@launch
+      val refreshed = _uiState.value as? BudgetUiState.Main ?: return@launch
+      presentCaughtNotification(reloadedCaught, refreshed)
+    }
+  }
+
+  private fun presentCaughtNotification(
+    caught: com.example.model.CaughtNotification,
+    current: BudgetUiState.Main,
+  ) {
     if (caught.actionType == com.example.model.NotificationActionType.WIZARD_BILL) {
-      val amountCents = ((caught.parsedAmount ?: 0.0) * 100).toLong()
+      val amountCents = ((caught.parsedAmount ?: 0.0) * 100).roundToLong()
       val accId = caught.defaultAccountId ?: current.data.accounts.firstOrNull()?.id ?: ""
       _uiState.update { state ->
         if (state is BudgetUiState.Main) {
@@ -3025,6 +3157,12 @@ class BudgetViewModel(
   }
 
   fun startOneTimeActionFromRecent(item: RecentNotificationItem) {
+    rememberPendingWatchtowerOneTime(
+      recentId = item.id,
+      packageName = item.packageName,
+      title = item.title,
+      body = item.body,
+    )
     handoffNotificationToHomeEntry(
       packageName = item.packageName,
       appLabel = item.appLabel,
@@ -3036,6 +3174,7 @@ class BudgetViewModel(
       preferredCategoryId = null,
       suggestedLabel = null,
       caughtId = null,
+      timestampMillis = item.timestampMillis,
     )
   }
 
@@ -3045,6 +3184,12 @@ class BudgetViewModel(
       com.example.model.WatchtowerOutcome.EXPENSE -> NotificationActionType.EXPENSE
       else -> null
     }
+    rememberPendingWatchtowerOneTime(
+      recentId = null,
+      packageName = entry.packageName,
+      title = entry.title,
+      body = entry.body,
+    )
     handoffNotificationToHomeEntry(
       packageName = entry.packageName,
       appLabel = entry.appLabel,
@@ -3056,6 +3201,7 @@ class BudgetViewModel(
       preferredCategoryId = null,
       suggestedLabel = null,
       caughtId = null,
+      timestampMillis = entry.timestampMillis,
     )
   }
 
@@ -3069,6 +3215,12 @@ class BudgetViewModel(
       NotificationActionType.EXPENSE -> NotificationActionType.EXPENSE
       else -> null
     }
+    rememberPendingWatchtowerOneTime(
+      recentId = null,
+      packageName = caught.packageName,
+      title = caught.rawTitle,
+      body = caught.rawBody,
+    )
     handoffNotificationToHomeEntry(
       packageName = caught.packageName,
       appLabel = caught.appLabel,
@@ -3080,6 +3232,7 @@ class BudgetViewModel(
       preferredCategoryId = caught.defaultCategoryId,
       suggestedLabel = caught.suggestedLabel,
       caughtId = caught.id,
+      timestampMillis = caught.timestampMillis,
     )
   }
 
@@ -3094,6 +3247,7 @@ class BudgetViewModel(
     preferredCategoryId: String?,
     suggestedLabel: String?,
     caughtId: String?,
+    timestampMillis: Long,
   ) {
     val current = _uiState.value as? BudgetUiState.Main ?: return
 
@@ -3204,7 +3358,7 @@ class BudgetViewModel(
       isAmountPrefilled = true,
       inlineError = null,
       noteText = cleanNote,
-      selectedDate = LocalDate.now(),
+      selectedDate = notificationLocalDate(timestampMillis),
       activeCaughtNotificationId = caughtId,
       snackbarEvent = EntrySnackbarEvent.Info(
         id = ++snackbarCounter,
@@ -3213,21 +3367,46 @@ class BudgetViewModel(
     )
   }
 
+  private fun rememberPendingWatchtowerOneTime(
+    recentId: String?,
+    packageName: String,
+    title: String,
+    body: String,
+  ) {
+    pendingWatchtowerOneTime = true
+    pendingOneTimeRecentId = recentId
+    pendingOneTimePackage = packageName
+    pendingOneTimeTitle = title
+    pendingOneTimeBody = body
+  }
+
+  private fun clearPendingWatchtowerOneTime() {
+    pendingWatchtowerOneTime = false
+    pendingOneTimeRecentId = null
+    pendingOneTimePackage = null
+    pendingOneTimeTitle = null
+    pendingOneTimeBody = null
+  }
+
+  private fun notificationLocalDate(timestampMillis: Long): LocalDate {
+    if (timestampMillis <= 0L) return LocalDate.now()
+    return Instant.ofEpochMilli(timestampMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+  }
+
   fun parkRecentNotification(item: RecentNotificationItem) {
     if (!WatchtowerStage1Helper.isEnabled) return
     viewModelScope.launch {
       runCatching {
         RecentNotificationStore.dismissNearMatch(getApplication(), item.id)
       }
-      val fresh = repository.load()
-      val updatedData = WatchtowerStage1Helper.parkFromRecentItem(
-        data = fresh,
-        item = item,
-        origin = CaughtNotificationOrigin.STAGE1_NEAR_MATCH,
-        parkReason = "Parked for later",
-      )
-      cachedData = updatedData
-      repository.save(updatedData)
+      val updatedData = persistFreshMutation { fresh ->
+        WatchtowerStage1Helper.parkFromRecentItem(
+          data = fresh,
+          item = item,
+          origin = CaughtNotificationOrigin.STAGE1_NEAR_MATCH,
+          parkReason = "Parked for later",
+        )
+      }
       _uiState.update { state ->
         if (state is BudgetUiState.Main) {
           state.copy(
@@ -3254,13 +3433,12 @@ class BudgetViewModel(
 
   fun removeParkedNotification(caughtId: String) {
     viewModelScope.launch {
-      val fresh = repository.load()
-      val updatedList = fresh.caughtNotifications
-        .filterNot { it.id == caughtId && it.isStage1Parked }
-        .map { if (it.id == caughtId) it.copy(handled = true) else it }
-      val newData = fresh.copy(caughtNotifications = updatedList)
-      cachedData = newData
-      repository.save(newData)
+      val newData = persistFreshMutation { fresh ->
+        val updatedList = fresh.caughtNotifications
+          .filterNot { it.id == caughtId && it.isStage1Parked }
+          .map { if (it.id == caughtId) it.copy(handled = true) else it }
+        fresh.copy(caughtNotifications = updatedList)
+      }
       _uiState.update { state ->
         if (state is BudgetUiState.Main) {
           state.copy(
@@ -3359,13 +3537,28 @@ class BudgetViewModel(
               return@launch
             }
             is SaveTransactionResult.Success -> {
-              val updatedData = result.updatedData.copy(
-                caughtNotifications = result.updatedData.caughtNotifications
-                  .filterNot { it.id == caught.id && it.isStage1Parked }
-                  .map { if (it.id == caught.id) it.copy(handled = true) else it }
-              )
-              cachedData = updatedData
-              repository.save(updatedData)
+              val updatedData = persistFreshMutation { latest ->
+                val applied = BudgetEntryRules.applyTransaction(
+                  data = latest,
+                  type = txType,
+                  amountCents = amountCents,
+                  accountId = resolvedAccountId,
+                  toAccountId = null,
+                  categoryId = categorization.targetCategoryId,
+                  timestampEpochMillis = timestamp,
+                  note = note,
+                  today = today,
+                )
+                if (applied is SaveTransactionResult.Success) {
+                  applied.updatedData.copy(
+                    caughtNotifications = applied.updatedData.caughtNotifications
+                      .filterNot { it.id == caught.id && it.isStage1Parked }
+                      .map { if (it.id == caught.id) it.copy(handled = true) else it },
+                  )
+                } else {
+                  latest
+                }
+              }
               _uiState.update { state ->
                 if (state is BudgetUiState.Main) {
                   buildMainState(
@@ -3382,19 +3575,19 @@ class BudgetViewModel(
         }
 
         com.example.model.NotificationActionType.DMZ_TALLY -> {
-          val updatedEntries = TallyEngine.addEntry(
-            entries = current.tallyEntries,
-            amountCents = amountCents,
-            currentYearMonth = java.time.YearMonth.now(),
-          )
-          val updatedData = current.copy(
-            tallyEntries = updatedEntries,
-            caughtNotifications = current.caughtNotifications
-              .filterNot { it.id == caught.id && it.isStage1Parked }
-              .map { if (it.id == caught.id) it.copy(handled = true) else it }
-          )
-          cachedData = updatedData
-          repository.save(updatedData)
+          val updatedData = persistFreshMutation { latest ->
+            val updatedEntries = TallyEngine.addEntry(
+              entries = latest.tallyEntries,
+              amountCents = amountCents,
+              currentYearMonth = java.time.YearMonth.now(),
+            )
+            latest.copy(
+              tallyEntries = updatedEntries,
+              caughtNotifications = latest.caughtNotifications
+                .filterNot { it.id == caught.id && it.isStage1Parked }
+                .map { if (it.id == caught.id) it.copy(handled = true) else it },
+            )
+          }
           _uiState.update { state ->
             if (state is BudgetUiState.Main) {
               buildMainState(
@@ -3418,31 +3611,14 @@ class BudgetViewModel(
     }
   }
 
-  private fun markCaughtHandled(caughtId: String) {
-    viewModelScope.launch {
-      val current = repository.load()
-      val newData = current.copy(
-        caughtNotifications = current.caughtNotifications
-          .filterNot { it.id == caughtId && it.isStage1Parked }
-          .map { if (it.id == caughtId) it.copy(handled = true) else it }
-      )
-      cachedData = newData
-      repository.save(newData)
-      _uiState.update { state ->
-        if (state is BudgetUiState.Main) state.copy(data = newData) else state
-      }
-    }
-  }
-
   fun dismissCaughtNotificationItem(caughtId: String) {
     viewModelScope.launch {
-      val current = repository.load()
-      val updatedList = current.caughtNotifications
-        .filterNot { it.id == caughtId && it.isStage1Parked }
-        .map { if (it.id == caughtId) it.copy(handled = true) else it }
-      val newData = current.copy(caughtNotifications = updatedList)
-      cachedData = newData
-      repository.save(newData)
+      val newData = persistFreshMutation { current ->
+        val updatedList = current.caughtNotifications
+          .filterNot { it.id == caughtId && it.isStage1Parked }
+          .map { if (it.id == caughtId) it.copy(handled = true) else it }
+        current.copy(caughtNotifications = updatedList)
+      }
       _uiState.update { state ->
         if (state is BudgetUiState.Main) state.copy(data = newData) else state
       }
@@ -3451,11 +3627,9 @@ class BudgetViewModel(
 
   fun clearHandledCaughtNotifications() {
     viewModelScope.launch {
-      val current = repository.load()
-      val updatedList = current.caughtNotifications.filterNot { it.handled }
-      val newData = current.copy(caughtNotifications = updatedList)
-      cachedData = newData
-      repository.save(newData)
+      val newData = persistFreshMutation { current ->
+        current.copy(caughtNotifications = current.caughtNotifications.filterNot { it.handled })
+      }
       _uiState.update { state ->
         if (state is BudgetUiState.Main) state.copy(data = newData) else state
       }

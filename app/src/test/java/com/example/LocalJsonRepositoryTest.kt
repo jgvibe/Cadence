@@ -127,4 +127,98 @@ class LocalJsonRepositoryTest {
       tempDir.deleteRecursively()
     }
   }
+
+  @Test
+  fun `load preserves corrupt budget file instead of overwriting it with defaults`() = runTest {
+    val tempDir = kotlin.io.path.createTempDirectory("cadence_test_corrupt_load").toFile()
+    try {
+      val repo = LocalJsonRepository(storageDir = tempDir)
+      val corruptPayload = "{ this is not valid budget json"
+      val dataFile = File(tempDir, LocalJsonRepository.DEFAULT_FILE_NAME)
+      dataFile.writeText(corruptPayload, Charsets.UTF_8)
+
+      val loaded = repo.load()
+      assertFalse(loaded.settings.onboardingComplete)
+      assertTrue(loaded.accounts.isEmpty())
+
+      val preserved = File(tempDir, "${LocalJsonRepository.DEFAULT_FILE_NAME}.corrupt")
+      assertTrue(preserved.exists())
+      assertEquals(corruptPayload, preserved.readText(Charsets.UTF_8))
+
+      repo.save(
+        BudgetData(
+          accounts = listOf(Account("a1", "Simplii", AccountRole.NEEDS, 10000L, 10000L, 10000L)),
+          categories = StarterCategories.defaults(),
+          transactions = emptyList(),
+          settings = AppSettings(onboardingComplete = true, activeMonthKey = "2026-12"),
+        ),
+      )
+      assertEquals(corruptPayload, preserved.readText(Charsets.UTF_8))
+      assertTrue(repo.load().settings.onboardingComplete)
+    } finally {
+      tempDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `loadSync preserves corrupt budget file so a later save cannot erase it`() {
+    val tempDir = kotlin.io.path.createTempDirectory("cadence_test_corrupt_loadsync").toFile()
+    try {
+      val repo = LocalJsonRepository(storageDir = tempDir)
+      val corruptPayload = "<<<corrupt>>>"
+      File(tempDir, LocalJsonRepository.DEFAULT_FILE_NAME).writeText(corruptPayload, Charsets.UTF_8)
+
+      val loaded = repo.loadSync()
+      assertTrue(loaded.accounts.isEmpty())
+
+      val preserved = File(tempDir, "${LocalJsonRepository.DEFAULT_FILE_NAME}.corrupt")
+      assertTrue(preserved.exists())
+      assertEquals(corruptPayload, preserved.readText(Charsets.UTF_8))
+
+      repo.saveSync(
+        BudgetData(
+          accounts = listOf(Account("a1", "Simplii", AccountRole.NEEDS, 2500L, 2500L, 2500L)),
+          categories = StarterCategories.defaults(),
+          transactions = emptyList(),
+          settings = AppSettings(onboardingComplete = true, activeMonthKey = "2026-12"),
+        ),
+      )
+      assertEquals(corruptPayload, preserved.readText(Charsets.UTF_8))
+    } finally {
+      tempDir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `mutateSync serializes transforms so later writers see earlier disk state`() = runTest {
+    val tempDir = kotlin.io.path.createTempDirectory("cadence_test_mutate").toFile()
+    try {
+      val repo = LocalJsonRepository(storageDir = tempDir)
+      val original = BudgetData(
+        accounts = listOf(
+          Account("a1", "Simplii", AccountRole.NEEDS, 10000L, 10000L, 10000L),
+          Account("a2", "Tangerine", AccountRole.WANTS, 20000L, 20000L, 20000L),
+        ),
+        categories = StarterCategories.defaults(),
+        transactions = emptyList(),
+        settings = AppSettings(onboardingComplete = true, activeMonthKey = "2026-12"),
+      )
+      repo.save(original)
+
+      repo.mutateSync { data ->
+        data.copy(settings = data.settings.copy(wantsKeepPercent = 35))
+      }
+      val afterSecond = repo.mutateSync { data ->
+        data.copy(settings = data.settings.copy(themeMode = com.example.model.ThemeMode.LIGHT))
+      }
+
+      assertEquals(35, afterSecond.settings.wantsKeepPercent)
+      assertEquals(com.example.model.ThemeMode.LIGHT, afterSecond.settings.themeMode)
+      val reloaded = repo.load()
+      assertEquals(35, reloaded.settings.wantsKeepPercent)
+      assertEquals(com.example.model.ThemeMode.LIGHT, reloaded.settings.themeMode)
+    } finally {
+      tempDir.deleteRecursively()
+    }
+  }
 }

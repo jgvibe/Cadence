@@ -11,7 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Process-safe atomic store for the always-on rolling last-25 notifications across ALL apps.
+ * Process-safe atomic store for the rolling Recent History across ALL apps.
  *
  * Completely independent from Watchtower rules, [LocalJsonRepository] (`cadence_budget.json`),
  * and rule-matched history so live notification arrivals and active-shade hydration never
@@ -19,7 +19,7 @@ import org.json.JSONObject
  */
 object RecentNotificationStore {
 
-  const val MAX_RECENT_ITEMS = 25
+  const val MAX_RECENT_ITEMS = 10_000
   const val DEFAULT_FILE_NAME = "cadence_recent_notifications.json"
 
   private val lock = Any()
@@ -80,7 +80,7 @@ object RecentNotificationStore {
     fileName: String = DEFAULT_FILE_NAME,
     publishToGlobalFlow: Boolean = false,
   ): List<RecentNotificationItem> = synchronized(lock) {
-    val existing = readDiskLocked(storageDir, fileName)
+    val existing = currentItemsLocked(storageDir, fileName)
     val merged = upsertItems(existing, listOf(item), preferIncomingTimestamp = true)
     writeDiskLocked(storageDir, fileName, merged)
     if (publishToGlobalFlow) {
@@ -96,7 +96,7 @@ object RecentNotificationStore {
     fileName: String = DEFAULT_FILE_NAME,
     publishToGlobalFlow: Boolean = false,
   ): List<RecentNotificationItem> = synchronized(lock) {
-    val existing = readDiskLocked(storageDir, fileName)
+    val existing = currentItemsLocked(storageDir, fileName)
     if (shadeItems.isEmpty()) {
       if (publishToGlobalFlow) {
         initializedDirPath = storageDir.absolutePath
@@ -115,13 +115,123 @@ object RecentNotificationStore {
     merged
   }
 
+  fun markHandled(
+    context: Context,
+    itemId: String? = null,
+    packageName: String? = null,
+    title: String? = null,
+    body: String? = null,
+    matchedRuleId: String? = null,
+  ): List<RecentNotificationItem> =
+    markHandledInDir(
+      storageDir = context.applicationContext.filesDir,
+      itemId = itemId,
+      packageName = packageName,
+      title = title,
+      body = body,
+      matchedRuleId = matchedRuleId,
+      publishToGlobalFlow = true,
+    )
+
+  fun markHandledIds(
+    context: Context,
+    itemIds: Collection<String>,
+    matchedRuleId: String? = null,
+  ): List<RecentNotificationItem> =
+    markHandledIdsInDir(
+      storageDir = context.applicationContext.filesDir,
+      itemIds = itemIds,
+      matchedRuleId = matchedRuleId,
+      publishToGlobalFlow = true,
+    )
+
+  internal fun markHandledInDir(
+    storageDir: File,
+    itemId: String? = null,
+    packageName: String? = null,
+    title: String? = null,
+    body: String? = null,
+    matchedRuleId: String? = null,
+    fileName: String = DEFAULT_FILE_NAME,
+    publishToGlobalFlow: Boolean = false,
+  ): List<RecentNotificationItem> = synchronized(lock) {
+    val existing = currentItemsLocked(storageDir, fileName)
+    val signature = if (!packageName.isNullOrBlank() && title != null && body != null) {
+      contentSignature(packageName, title, body)
+    } else {
+      null
+    }
+    var changed = false
+    val updated = existing.map { item ->
+      val idMatch = !itemId.isNullOrBlank() && item.id == itemId
+      val sigMatch = signature != null && contentSignature(item) == signature
+      if ((idMatch || sigMatch) && !item.ruleHandled) {
+        changed = true
+        item.copy(
+          ruleHandled = true,
+          matchedRuleId = matchedRuleId ?: item.matchedRuleId,
+          nearMatchCandidate = false,
+        )
+      } else {
+        item
+      }
+    }
+    if (changed) {
+      writeDiskLocked(storageDir, fileName, updated)
+    }
+    if (publishToGlobalFlow) {
+      initializedDirPath = storageDir.absolutePath
+      _items.value = updated
+    }
+    updated
+  }
+
+  internal fun markHandledIdsInDir(
+    storageDir: File,
+    itemIds: Collection<String>,
+    matchedRuleId: String? = null,
+    fileName: String = DEFAULT_FILE_NAME,
+    publishToGlobalFlow: Boolean = false,
+  ): List<RecentNotificationItem> = synchronized(lock) {
+    val idSet = itemIds.filter { it.isNotBlank() }.toSet()
+    val existing = currentItemsLocked(storageDir, fileName)
+    if (idSet.isEmpty()) {
+      if (publishToGlobalFlow) {
+        initializedDirPath = storageDir.absolutePath
+        _items.value = existing
+      }
+      return@synchronized existing
+    }
+    var changed = false
+    val updated = existing.map { item ->
+      if (item.id in idSet && !item.ruleHandled) {
+        changed = true
+        item.copy(
+          ruleHandled = true,
+          matchedRuleId = matchedRuleId ?: item.matchedRuleId,
+          nearMatchCandidate = false,
+        )
+      } else {
+        item
+      }
+    }
+    if (changed) {
+      writeDiskLocked(storageDir, fileName, updated)
+    }
+    if (publishToGlobalFlow) {
+      initializedDirPath = storageDir.absolutePath
+      _items.value = updated
+    }
+    updated
+  }
+
   internal fun dismissNearMatchInDir(
     storageDir: File,
     itemId: String,
     fileName: String = DEFAULT_FILE_NAME,
     publishToGlobalFlow: Boolean = false,
   ): List<RecentNotificationItem> = synchronized(lock) {
-    val existing = readDiskLocked(storageDir, fileName)
+    val existing = currentItemsLocked(storageDir, fileName)
     var changed = false
     val updated = existing.map { item ->
       if (item.id == itemId && !item.nearMatchDismissed) {
@@ -201,6 +311,28 @@ object RecentNotificationStore {
     return bySignature.values
       .sortedByDescending { it.timestampMillis }
       .take(MAX_RECENT_ITEMS)
+  }
+
+  internal fun replaceAllInDir(
+    storageDir: File,
+    items: List<RecentNotificationItem>,
+    fileName: String = DEFAULT_FILE_NAME,
+    publishToGlobalFlow: Boolean = false,
+  ): List<RecentNotificationItem> = synchronized(lock) {
+    val merged = upsertItems(emptyList(), items, preferIncomingTimestamp = true)
+    writeDiskLocked(storageDir, fileName, merged)
+    if (publishToGlobalFlow) {
+      initializedDirPath = storageDir.absolutePath
+      _items.value = merged
+    }
+    merged
+  }
+
+  private fun currentItemsLocked(storageDir: File, fileName: String): List<RecentNotificationItem> {
+    if (fileName == DEFAULT_FILE_NAME && initializedDirPath == storageDir.absolutePath) {
+      return _items.value
+    }
+    return readDiskLocked(storageDir, fileName)
   }
 
   private fun isMeaningful(item: RecentNotificationItem): Boolean =
@@ -309,7 +441,7 @@ object RecentNotificationStore {
         },
       )
     }
-    val json = root.toString(2)
+    val json = root.toString()
     tempFile.writeText(json, Charsets.UTF_8)
     if (dataFile.exists()) {
       dataFile.delete()

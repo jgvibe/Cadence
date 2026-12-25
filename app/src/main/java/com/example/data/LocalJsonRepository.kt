@@ -70,16 +70,7 @@ class LocalJsonRepository(
     get() = File(storageDir, "$fileName.tmp")
 
   fun loadSync(): BudgetData = synchronized(ioLock) {
-    if (!dataFile.exists()) {
-      return@synchronized defaultBudgetData()
-    }
-    try {
-      val jsonText = dataFile.readText(Charsets.UTF_8)
-      val root = JSONObject(jsonText)
-      decodeBudgetData(root)
-    } catch (_: Exception) {
-      defaultBudgetData()
-    }
+    loadUnlocked()
   }
 
   suspend fun load(): BudgetData = withContext(Dispatchers.IO) {
@@ -98,9 +89,71 @@ class LocalJsonRepository(
         }
         decoded
       } catch (_: Exception) {
+        preserveCorruptBudgetFileLocked()
         val fallback = defaultBudgetData()
-        saveInternal(fallback)
+        if (!dataFile.exists()) {
+          saveInternal(fallback)
+        }
         fallback
+      }
+    }
+  }
+
+  /**
+   * Serializes a read-modify-write against [GLOBAL_IO_LOCK] so concurrent ViewModel,
+   * Watchtower, Wear, DMZ, and tally writers cannot persist a stale snapshot.
+   */
+  fun mutateSync(transform: (BudgetData) -> BudgetData): BudgetData {
+    var wrote = false
+    val result = synchronized(ioLock) {
+      val current = loadUnlocked()
+      val next = transform(current)
+      if (next != current || !dataFile.exists()) {
+        saveInternal(next)
+        wrote = true
+      }
+      next
+    }
+    if (wrote) {
+      runCatching { onDataChanged?.invoke() }
+    }
+    return result
+  }
+
+  suspend fun mutate(transform: (BudgetData) -> BudgetData): BudgetData = withContext(Dispatchers.IO) {
+    mutateSync(transform)
+  }
+
+  private fun loadUnlocked(): BudgetData {
+    if (!dataFile.exists()) {
+      return defaultBudgetData()
+    }
+    return try {
+      val jsonText = dataFile.readText(Charsets.UTF_8)
+      val root = JSONObject(jsonText)
+      decodeBudgetData(root)
+    } catch (_: Exception) {
+      preserveCorruptBudgetFileLocked()
+      defaultBudgetData()
+    }
+  }
+
+  /**
+   * Moves a corrupt [dataFile] aside so a later [saveSync] cannot silently replace the
+   * unreadable payload with empty defaults. The live path is then free for a fresh write.
+   */
+  private fun preserveCorruptBudgetFileLocked() {
+    if (!dataFile.exists()) return
+    val preserved = File(storageDir, "$fileName.corrupt")
+    val target = if (preserved.exists()) {
+      File(storageDir, "$fileName.corrupt.${System.currentTimeMillis()}")
+    } else {
+      preserved
+    }
+    if (!dataFile.renameTo(target)) {
+      runCatching {
+        dataFile.copyTo(target, overwrite = false)
+        dataFile.delete()
       }
     }
   }
@@ -407,8 +460,8 @@ class LocalJsonRepository(
         ?.takeIf { it.isNotBlank() }
         ?: BudgetMathCalculator.currentMonthKey(),
       wantsKeepPercent = (settingsJson?.optInt(LegacyWireNames.WANTS_KEEP_PERCENT, 20) ?: 20).coerceIn(0, 100),
-      themeMode = readOptionalEnum(settingsJson, "themeMode", ThemeMode.OLED_BLACK),
-      accentPreset = readOptionalEnum(settingsJson, "accentPreset", AccentPreset.EMERALD),
+      themeMode = readThemeMode(settingsJson),
+      accentPreset = readAccentPreset(settingsJson),
       cardStyle = readOptionalEnum(settingsJson, "cardStyle", CardStyle.MINIMAL),
       cornerStyle = readOptionalEnum(settingsJson, "cornerStyle", CornerStyle.BALANCED),
       amountFontStyle = readOptionalEnum(settingsJson, "amountFontStyle", AmountFontStyle.TABULAR_MONO),
@@ -863,8 +916,8 @@ class LocalJsonRepository(
       return BackupValidationResult.Invalid("wantsKeepPercent must be between 0 and 100.")
     }
     val onboardingComplete = settingsJson.optBoolean("onboardingComplete", true)
-    val themeMode = readOptionalEnum(settingsJson, "themeMode", ThemeMode.OLED_BLACK)
-    val accentPreset = readOptionalEnum(settingsJson, "accentPreset", AccentPreset.EMERALD)
+    val themeMode = readThemeMode(settingsJson)
+    val accentPreset = readAccentPreset(settingsJson)
     val cardStyle = readOptionalEnum(settingsJson, "cardStyle", CardStyle.MINIMAL)
     val cornerStyle = readOptionalEnum(settingsJson, "cornerStyle", CornerStyle.BALANCED)
     val amountFontStyle = readOptionalEnum(settingsJson, "amountFontStyle", AmountFontStyle.TABULAR_MONO)
@@ -1339,6 +1392,20 @@ class LocalJsonRepository(
     val raw = obj.optString(key, "").trim()
     return if (raw.isEmpty()) default else runCatching { enumValueOf<T>(raw) }.getOrDefault(default)
   }
+
+  private fun readThemeMode(settingsJson: JSONObject?): ThemeMode {
+    if (settingsJson == null || !settingsJson.has("themeMode") || settingsJson.isNull("themeMode")) {
+      return ThemeMode.OLED_BLACK
+    }
+    val raw = settingsJson.optString("themeMode", "").trim()
+    if (raw.isEmpty() || raw.equals("SYSTEM", ignoreCase = true)) {
+      return ThemeMode.OLED_BLACK
+    }
+    return runCatching { ThemeMode.valueOf(raw) }.getOrDefault(ThemeMode.OLED_BLACK)
+  }
+
+  private fun readAccentPreset(settingsJson: JSONObject?): AccentPreset =
+    readOptionalEnum(settingsJson, "accentPreset", AccentPreset.EMERALD).resolvedForUi()
 
   private fun readStrictLong(obj: JSONObject, key: String): Long? {
     if (!obj.has(key) || obj.isNull(key)) return null

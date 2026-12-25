@@ -1,7 +1,6 @@
 package com.example.wear
 
 import android.content.Context
-import android.content.res.Configuration
 import android.os.Build
 import androidx.annotation.VisibleForTesting
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -211,7 +210,7 @@ object WearSyncManager {
       isConfigured = isConfigured,
       favoritesJson = WearSyncCodec.encodeFavoritesJson(syncedFavorites),
       themeMode = data.settings.themeMode.name,
-      accentPreset = data.settings.accentPreset.name,
+      accentPreset = data.settings.accentPreset.resolvedForUi().name,
     )
   }
 
@@ -226,13 +225,9 @@ object WearSyncManager {
     ) {
       return payload
     }
-    val systemDark = (
-      appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-      ) == Configuration.UI_MODE_NIGHT_YES
     val isDark = when (data.settings.themeMode) {
       ThemeMode.OLED_BLACK, ThemeMode.SOFT_DARK -> true
       ThemeMode.LIGHT -> false
-      ThemeMode.SYSTEM -> systemDark
     }
     val scheme = if (isDark) dynamicDarkColorScheme(appContext) else dynamicLightColorScheme(appContext)
     return payload.copy(
@@ -359,18 +354,18 @@ object WearSyncManager {
         onDataChanged = null,
       )
       val ledgerStore = WearSyncLedgerStore(storageDir = appContext.filesDir)
-      var workingData = repo.loadSync()
       val ledger = ledgerStore.loadSync()
+      val previewData = repo.loadSync()
 
-      val isConfigured = workingData.settings.onboardingComplete && workingData.accounts.isNotEmpty()
+      val isConfigured = previewData.settings.onboardingComplete && previewData.accounts.isNotEmpty()
       if (!isConfigured) {
         WearSyncDiagnostics.warn(
           "phone_entries_deferred_unconfigured",
-          "count=${entries.size} onboarding=${workingData.settings.onboardingComplete} accounts=${workingData.accounts.size}",
+          "count=${entries.size} onboarding=${previewData.settings.onboardingComplete} accounts=${previewData.accounts.size}",
         )
         // Leave entries unacknowledged so the watch retains its offline queue until phone setup completes.
         return@synchronized BatchOutcome(
-          stsPayload = computeSafeToSpendSnapshot(workingData, today, zoneId, nowMillis),
+          stsPayload = computeSafeToSpendSnapshot(previewData, today, zoneId, nowMillis),
           ackPayload = WearAckPayload(
             acceptedIds = emptyList(),
             rejectedIds = emptyList(),
@@ -387,6 +382,14 @@ object WearSyncManager {
       val seenInBatch = mutableSetOf<String>()
       var mutatedData = false
       var mutatedLedger = false
+      var deferredUnconfigured = false
+
+      var workingData = repo.mutateSync { loaded ->
+      var batchData = loaded
+      if (!batchData.settings.onboardingComplete || batchData.accounts.isEmpty()) {
+        deferredUnconfigured = true
+        return@mutateSync loaded
+      }
 
       for (entry in entries) {
         val id = entry.clientEntryId.trim()
@@ -398,7 +401,7 @@ object WearSyncManager {
           continue
         }
 
-        val alreadyInTransactions = workingData.transactions.any { it.id == id }
+        val alreadyInTransactions = batchData.transactions.any { it.id == id }
         if (id in ledger.appliedIds || alreadyInTransactions) {
           ledger.recordApplied(id)
           mutatedLedger = true
@@ -418,21 +421,21 @@ object WearSyncManager {
         }
 
         val matchedFav = entry.favoriteId?.let { favId ->
-          workingData.favorites.firstOrNull { it.id == favId && it.type == txType }
+          batchData.favorites.firstOrNull { it.id == favId && it.type == txType }
         }
         val favAccount = matchedFav?.let { fav ->
-          workingData.accounts.firstOrNull { it.id == fav.accountId }
+          batchData.accounts.firstOrNull { it.id == fav.accountId }
         }
         val targetAccount = favAccount ?: when (entry.bucket) {
           WatchEntryBucket.NEEDS ->
-            workingData.accounts.firstOrNull { it.role == AccountRole.NEEDS }
-              ?: workingData.accounts.firstOrNull { it.role == AccountRole.WANTS }
-              ?: workingData.accounts.first()
+            batchData.accounts.firstOrNull { it.role == AccountRole.NEEDS }
+              ?: batchData.accounts.firstOrNull { it.role == AccountRole.WANTS }
+              ?: batchData.accounts.first()
 
           WatchEntryBucket.WANTS ->
-            workingData.accounts.firstOrNull { it.role == AccountRole.WANTS }
-              ?: workingData.accounts.firstOrNull { it.role == AccountRole.NEEDS }
-              ?: workingData.accounts.first()
+            batchData.accounts.firstOrNull { it.role == AccountRole.WANTS }
+              ?: batchData.accounts.firstOrNull { it.role == AccountRole.NEEDS }
+              ?: batchData.accounts.first()
         }
 
         if (
@@ -448,7 +451,7 @@ object WearSyncManager {
         }
 
         val scopedCategories = BudgetEntryRules.scopedCategories(
-          allCategories = workingData.categories,
+          allCategories = batchData.categories,
           accountRole = targetAccount.role,
           transactionType = txType,
         )
@@ -458,7 +461,7 @@ object WearSyncManager {
             it.parentId != null && it.name.equals(trimmedLabel, ignoreCase = true)
           }?.id
           ?: BudgetEntryRules.defaultCategoryId(
-            allCategories = workingData.categories,
+            allCategories = batchData.categories,
             accountRole = targetAccount.role,
             transactionType = txType,
           )
@@ -468,7 +471,7 @@ object WearSyncManager {
 
         when (
           val saveResult = BudgetEntryRules.applyTransaction(
-            data = workingData,
+            data = batchData,
             type = txType,
             amountCents = entry.amountCents,
             accountId = targetAccount.id,
@@ -482,7 +485,7 @@ object WearSyncManager {
           )
         ) {
           is SaveTransactionResult.Success -> {
-            workingData = saveResult.updatedData
+            batchData = saveResult.updatedData
             mutatedData = true
             ledger.recordApplied(id)
             mutatedLedger = true
@@ -496,10 +499,26 @@ object WearSyncManager {
           }
         }
       }
-
-      if (mutatedData) {
-        repo.saveSync(workingData)
+      batchData
       }
+
+      if (deferredUnconfigured) {
+        WearSyncDiagnostics.warn(
+          "phone_entries_deferred_unconfigured",
+          "count=${entries.size} onboarding=${workingData.settings.onboardingComplete} accounts=${workingData.accounts.size}",
+        )
+        return@synchronized BatchOutcome(
+          stsPayload = computeSafeToSpendSnapshot(workingData, today, zoneId, nowMillis),
+          ackPayload = WearAckPayload(
+            acceptedIds = emptyList(),
+            rejectedIds = emptyList(),
+            undoneIds = emptyList(),
+            syncedAtMillis = nowMillis,
+          ),
+          mutatedData = false,
+        )
+      }
+
       if (mutatedLedger) {
         ledgerStore.saveSync(ledger)
       }
@@ -567,40 +586,49 @@ object WearSyncManager {
         onDataChanged = null,
       )
       val ledgerStore = WearSyncLedgerStore(storageDir = appContext.filesDir)
-      var workingData = repo.loadSync()
       val ledger = ledgerStore.loadSync()
-
-      val existingTx = workingData.transactions.firstOrNull { it.id == id }
       var mutatedData = false
       val acceptedIds = mutableListOf<String>()
       val rejectedIds = mutableListOf<String>()
       val undoneIds = mutableListOf<String>()
+      var missingOnDisk = false
+      var deleteRejected = false
 
-      if (existingTx == null) {
+      val workingData = repo.mutateSync { loaded ->
+        val existingTx = loaded.transactions.firstOrNull { it.id == id }
+        if (existingTx == null) {
+          missingOnDisk = true
+          loaded
+        } else {
+          when (val delResult = HistoryEngine.deleteTransaction(loaded, id, zoneId)) {
+            is HistoryMutationResult.Success -> {
+              mutatedData = true
+              delResult.updatedData
+            }
+            is HistoryMutationResult.OverdraftBlocked,
+            HistoryMutationResult.InvalidAmount,
+            HistoryMutationResult.InvalidTransferAccounts,
+            HistoryMutationResult.NotFound -> {
+              deleteRejected = true
+              loaded
+            }
+          }
+        }
+      }
+
+      if (missingOnDisk) {
         // Unapplied or already undone: record tombstone so late arrival cannot apply it.
         ledger.recordUndone(id)
         ledgerStore.saveSync(ledger)
         acceptedIds.add(id)
         undoneIds.add(id)
-      } else {
-        when (val delResult = HistoryEngine.deleteTransaction(workingData, id, zoneId)) {
-          is HistoryMutationResult.Success -> {
-            workingData = delResult.updatedData
-            repo.saveSync(workingData)
-            mutatedData = true
-            ledger.recordUndone(id)
-            ledgerStore.saveSync(ledger)
-            acceptedIds.add(id)
-            undoneIds.add(id)
-          }
-
-          is HistoryMutationResult.OverdraftBlocked,
-          HistoryMutationResult.InvalidAmount,
-          HistoryMutationResult.InvalidTransferAccounts,
-          HistoryMutationResult.NotFound -> {
-            rejectedIds.add(id)
-          }
-        }
+      } else if (mutatedData) {
+        ledger.recordUndone(id)
+        ledgerStore.saveSync(ledger)
+        acceptedIds.add(id)
+        undoneIds.add(id)
+      } else if (deleteRejected) {
+        rejectedIds.add(id)
       }
 
       UndoOutcome(

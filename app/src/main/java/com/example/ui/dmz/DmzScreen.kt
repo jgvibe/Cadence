@@ -260,7 +260,8 @@ fun DmzScreen(
         LazyColumn(
           modifier = Modifier
             .weight(1f)
-            .fillMaxWidth(),
+            .fillMaxWidth()
+            .testTag("dmz_bills_list"),
           contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 24.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -425,6 +426,12 @@ fun DmzScreen(
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                   verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                  Text(
+                    text = stringResource(R.string.dmz_bnpl_breakdown_title),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = tokens.textTertiary,
+                    modifier = Modifier.testTag("dmz_bnpl_breakdown_title"),
+                  )
                   horizon.monthlyBreakdown.forEach { monthRow ->
                     Row(
                       modifier = Modifier
@@ -443,7 +450,11 @@ fun DmzScreen(
                           color = tokens.textSecondary,
                         )
                         Text(
-                          text = "· ${monthRow.installmentCount} ${if (monthRow.installmentCount == 1) "pmt" else "pmts"}",
+                          text = if (monthRow.installmentCount == 1) {
+                            stringResource(R.string.dmz_bnpl_breakdown_payment_singular)
+                          } else {
+                            stringResource(R.string.dmz_bnpl_breakdown_payments_format, monthRow.installmentCount)
+                          },
                           style = MaterialTheme.typography.labelSmall,
                           color = tokens.textTertiary,
                         )
@@ -551,15 +562,8 @@ fun DmzScreen(
   }
 
   payingItem?.let { item ->
-    val accountName = accountsById[item.accountId]?.name ?: "Account"
-    val catLabel = formatParentChildCategory(
-      category = item.categoryId?.let { categoriesById[it] },
-      allCategories = state.data.categories,
-    )
     DmzPayAndLogSheet(
       item = item,
-      accountName = accountName,
-      categoryLabel = catLabel,
       onConfirmPay = { amountCents ->
         val closed = onPayAndLog(item.id, amountCents)
         if (closed) {
@@ -689,6 +693,7 @@ private fun DmzItemCard(
   val tokens = CadenceTheme.tokens
   val isOverdue = item.isOverdue(today)
   val isDueToday = item.nextDueDate == today
+  val remainingBalanceCents = DmzEngine.cardRemainingBalanceCents(item)
   val showInterestBadge = DmzEngine.formatInterestBadge(item.hasInterest) != null
   val scheduleChevronRotation by animateFloatAsState(
     targetValue = if (isExpanded) 180f else 0f,
@@ -717,46 +722,33 @@ private fun DmzItemCard(
         .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      // Top badge strip: Provider badge + BNPL "X left" pill + LATE / DUE TODAY + Interest flame pill
+      // Top badge strip: Provider pill + BNPL remaining cluster + LATE / DUE TODAY + Interest flame pill
       FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
       ) {
-        // Provider badge/icon
-        Surface(
-          shape = RoundedCornerShape(8.dp),
-          color = cs.surfaceContainerHigh,
-          border = BorderStroke(0.8.dp, cs.outline),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            Icon(
-              imageVector = providerIcon(item.provider, item.isBnpl),
-              contentDescription = null,
-              tint = cs.primary,
-              modifier = Modifier.size(13.dp),
-            )
-            Text(
-              text = if (item.isBnpl) "${item.provider} BNPL" else item.provider,
-              style = MaterialTheme.typography.labelSmall.copy(
-                color = cs.onSurface,
-                fontWeight = FontWeight.SemiBold,
-              ),
-              maxLines = 1,
-            )
-          }
-        }
+        DmzProviderPill(
+          provider = item.provider,
+          isBnpl = item.isBnpl,
+          modifier = Modifier.testTag("dmz_provider_badge_${item.id}"),
+        )
 
         if (item.isBnpl && item.remainingCount != null) {
-          DmzRemainingCountPill(
-            remainingCount = item.remainingCount,
-            modifier = Modifier.testTag("dmz_remaining_count_badge_${item.id}"),
-          )
+          if (remainingBalanceCents != null) {
+            DmzRemainingClusterPill(
+              remainingCount = item.remainingCount,
+              remainingTotalCents = remainingBalanceCents,
+              modifier = Modifier.testTag("dmz_remaining_count_badge_${item.id}"),
+              remainingModifier = Modifier.testTag("dmz_item_remaining_${item.id}"),
+            )
+          } else {
+            DmzRemainingCountPill(
+              remainingCount = item.remainingCount,
+              modifier = Modifier.testTag("dmz_remaining_count_badge_${item.id}"),
+            )
+          }
         }
 
         if (isOverdue) {
@@ -797,25 +789,62 @@ private fun DmzItemCard(
         }
       }
 
-      // Main details: dedicated Title + Payment Amount row, followed by schedule & account metadata
-      Column(
+      Text(
+        text = item.name,
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+        color = cs.onSurface,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+      )
+
+      val dateFormatted = item.nextDueDate.format(dmzRowDateFormatter)
+      val cadenceLabel = DmzEngine.formatCadenceLabel(item.intervalCount, item.intervalUnit)
+      Surface(
+        shape = tokens.smallShape,
+        color = cs.surfaceContainer,
+        border = BorderStroke(0.8.dp, cs.outline),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("dmz_next_payment_strip_${item.id}"),
       ) {
         Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.Top,
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text(
-            text = item.name,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = cs.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+          Box(
+            modifier = Modifier
+              .width(3.dp)
+              .height(32.dp)
+              .clip(RoundedCornerShape(2.dp))
+              .background(cs.primary),
           )
-          Spacer(modifier = Modifier.width(12.dp))
+          Spacer(modifier = Modifier.width(10.dp))
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.dmz_card_next_payment_label),
+              style = MaterialTheme.typography.labelSmall.copy(
+                color = cs.primary,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.4.sp,
+              ),
+              maxLines = 1,
+            )
+            Text(
+              text = "$dateFormatted · $cadenceLabel",
+              style = MaterialTheme.typography.bodySmall.copy(
+                color = if (isOverdue) tokens.statusRed else tokens.textSecondary,
+                fontWeight = if (isOverdue) FontWeight.SemiBold else FontWeight.Normal,
+              ),
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
           Text(
             text = CurrencyFormatter.formatCad(item.currentDueAmountCents),
             style = tokens.moneyTitleStyle.copy(
@@ -826,83 +855,56 @@ private fun DmzItemCard(
             ),
             maxLines = 1,
             softWrap = false,
+            textAlign = TextAlign.End,
             modifier = Modifier.testTag("dmz_item_amount_${item.id}"),
           )
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-          ) {
-            val dateFormatted = item.nextDueDate.format(dmzRowDateFormatter)
-            val cadenceLabel = DmzEngine.formatCadenceLabel(item.intervalCount, item.intervalUnit)
-            Text(
-              text = "$dateFormatted · $cadenceLabel",
-              style = MaterialTheme.typography.bodySmall.copy(
-                color = if (isOverdue) tokens.statusRed else tokens.textSecondary,
-                fontWeight = if (isOverdue) FontWeight.SemiBold else FontWeight.Normal,
-              ),
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            val accountLabel = account?.name ?: "Account"
-            val catLabel = formatParentChildCategory(category, allCategories)
-            Text(
-              text = "$accountLabel · $catLabel",
-              style = MaterialTheme.typography.labelSmall,
-              color = tokens.textTertiary,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-          ) {
-            if (item.stackedCount > 1) {
-              Spacer(modifier = Modifier.width(6.dp))
-              Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = tokens.statusAmberBg,
-                border = BorderStroke(0.8.dp, tokens.statusAmber.copy(alpha = 0.6f)),
-                modifier = Modifier.testTag("dmz_stacked_tag_${item.id}"),
-              ) {
-                Text(
-                  text = stringResource(R.string.dmz_stacked_rolled_format, item.stackedCount),
-                  style = MaterialTheme.typography.labelSmall.copy(
-                    color = tokens.statusAmberOnBg,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                  ),
-                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-              }
-            }
-
-            IconButton(
-              onClick = onToggleExpand,
-              modifier = Modifier.testTag("dmz_schedule_toggle_${item.id}"),
+          if (item.stackedCount > 1) {
+            Spacer(modifier = Modifier.width(6.dp))
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = tokens.statusAmberBg,
+              border = BorderStroke(0.8.dp, tokens.statusAmber.copy(alpha = 0.6f)),
+              modifier = Modifier.testTag("dmz_stacked_tag_${item.id}"),
             ) {
-              Icon(
-                imageVector = Icons.Outlined.KeyboardArrowDown,
-                contentDescription = stringResource(
-                  if (isExpanded) R.string.cd_dmz_collapse_schedule else R.string.cd_dmz_expand_schedule,
+              Text(
+                text = stringResource(R.string.dmz_stacked_rolled_format, item.stackedCount),
+                style = MaterialTheme.typography.labelSmall.copy(
+                  color = tokens.statusAmberOnBg,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 10.sp,
                 ),
-                tint = if (isExpanded) cs.primary else tokens.textSecondary,
-                modifier = Modifier
-                  .size(20.dp)
-                  .graphicsLayer { rotationZ = scheduleChevronRotation },
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
               )
             }
           }
+          IconButton(
+            onClick = onToggleExpand,
+            modifier = Modifier.testTag("dmz_schedule_toggle_${item.id}"),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.KeyboardArrowDown,
+              contentDescription = stringResource(
+                if (isExpanded) R.string.cd_dmz_collapse_schedule else R.string.cd_dmz_expand_schedule,
+              ),
+              tint = if (isExpanded) cs.primary else tokens.textSecondary,
+              modifier = Modifier
+                .size(20.dp)
+                .graphicsLayer { rotationZ = scheduleChevronRotation },
+            )
+          }
         }
       }
+
+      val accountLabel = account?.name ?: "Account"
+      val catLabel = formatParentChildCategory(category, allCategories)
+      Text(
+        text = "$accountLabel · $catLabel",
+        style = MaterialTheme.typography.labelSmall,
+        color = tokens.textTertiary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth(),
+      )
 
       AnimatedVisibility(
         visible = isExpanded,
@@ -1123,6 +1125,86 @@ internal fun DmzRemainingCountPill(
       softWrap = false,
       modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
     )
+  }
+}
+
+@Composable
+private fun DmzRemainingClusterPill(
+  remainingCount: Int,
+  remainingTotalCents: Long,
+  modifier: Modifier = Modifier,
+  remainingModifier: Modifier = Modifier,
+) {
+  val cs = MaterialTheme.colorScheme
+  Surface(
+    shape = RoundedCornerShape(8.dp),
+    color = cs.primaryContainer,
+    border = BorderStroke(0.8.dp, cs.primary.copy(alpha = 0.45f)),
+    modifier = modifier,
+  ) {
+    Text(
+      text = stringResource(
+        R.string.dmz_card_remaining_cluster_format,
+        remainingCount,
+        CurrencyFormatter.formatCad(remainingTotalCents),
+      ),
+      style = MaterialTheme.typography.labelSmall.copy(
+        color = cs.primary,
+        fontWeight = FontWeight.Bold,
+        fontFeatureSettings = "tnum",
+      ),
+      maxLines = 1,
+      softWrap = false,
+      modifier = remainingModifier.padding(horizontal = 8.dp, vertical = 4.dp),
+    )
+  }
+}
+
+@Composable
+private fun DmzProviderPill(
+  provider: String,
+  isBnpl: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val cs = MaterialTheme.colorScheme
+  Surface(
+    shape = RoundedCornerShape(8.dp),
+    color = cs.surfaceContainerHigh,
+    border = BorderStroke(0.8.dp, cs.outline),
+    modifier = modifier,
+  ) {
+    if (isBnpl) {
+      Text(
+        text = provider,
+        style = MaterialTheme.typography.labelSmall.copy(
+          color = cs.onSurface,
+          fontWeight = FontWeight.SemiBold,
+        ),
+        maxLines = 1,
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+      )
+    } else {
+      Row(
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Icon(
+          imageVector = providerIcon(provider, isBnpl = false),
+          contentDescription = null,
+          tint = cs.primary,
+          modifier = Modifier.size(13.dp),
+        )
+        Text(
+          text = provider,
+          style = MaterialTheme.typography.labelSmall.copy(
+            color = cs.onSurface,
+            fontWeight = FontWeight.SemiBold,
+          ),
+          maxLines = 1,
+        )
+      }
+    }
   }
 }
 

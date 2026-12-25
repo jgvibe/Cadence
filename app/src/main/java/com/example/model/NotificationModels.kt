@@ -113,6 +113,13 @@ data class RecentNotificationItem(
   val nearMatchDismissed: Boolean = false,
 )
 
+data class WatchtowerRuleReplayPreview(
+  val ruleId: String,
+  val matchCount: Int,
+  val totalAmountCents: Long,
+  val itemIds: List<String>,
+)
+
 data class CaughtNotification(
   val id: String,
   val ruleId: String,

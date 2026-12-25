@@ -1,34 +1,22 @@
-# Project Rules
+# Cadence Rules
 
-- Always target `Cadence.app` and phone `R3CY509CN3E`.
-- Don't mess with `debug.keystore`.
-- Keep settings collapsed by default.
-- Tell me before pushing if something broke.
+## Style & Behavior
+- Short, direct answers. No fluff or verbosity.
+- Do exactly what the prompt asks. Do not suggest or add unrequested features (only suggest technical fixes that make your job easier).
+- Single-user app for Jeff only. No multi-user features, no inbox screen on `:wear`.
+- Preserve existing persistence keys, schemas, and wire contracts unless explicitly asked to change them.
 
-## Project Scope
+## Scope & Hardware
+- Modules: `:app`, `:wear`, and `:island-sdk`.
+- Pre-authorized within the requested module: Kotlin/Compose UI, ViewModels, state, persistence, Watchtower rules/receivers/workers, and `AndroidManifest.xml`.
+- Target devices ONLY:
+  - Phone: Samsung Galaxy S25 Ultra (`SM-S938W`, serial `R3CY509CN3E`)
+  - Watch: Samsung Galaxy Watch 8 (44mm)
+- Never suggest other phone/watch sizes or generic form factors.
 
-- Subprojects: `:app` and `:island-sdk`.
-- Target device: `SM-S938W` (`R3CY509CN3E`).
-- Single-user, portrait-only Android app (API 34+).
-
-## ADB & Push Policy
-
-- Default to wireless ADB over TCP (`adb tcpip 5555` / `adb connect <host>:5555` as needed; target `-s R3CY509CN3E` or the active TCP endpoint such as `adb-R3CY509CN3E-*._adb-tls-connect._tcp`).
-- Do not prompt before reusing an existing TCP target.
-- Never run `adb kill-server` or disconnect unrelated devices unless explicitly requested.
-
-## Pre-Authorized Areas
-
-Standing approval (no confirmation prompts required) for:
-- Kotlin/Compose UI, ViewModels, state, and navigation.
-- `AndroidManifest.xml` notification and package-visibility updates.
-- Watchtower rule, history, and persistence code.
-- `./gradlew :app:compileDebugKotlin`, unit tests, debug APK builds, and TCP `adb install -r` to `R3CY509CN3E`.
-
-## Hard Gates
-
-Always ask before:
-- File or directory deletions.
-- Git history rewrites, force pushes, branch resets, or remote pushes.
-- Edits outside `Cadence-main`.
-- New dependencies or signing/release configuration changes.
+## Build, Git & Device Safety
+- Never commit, release, push, or reset Git history unless explicitly told.
+- Never touch `debug.keystore` or edit files outside `Cadence`. Only edit signing configs if explicitly requested.
+- Never push the wrong APK to the wrong device (`:app` -> S25 Ultra, `:wear` -> Watch 8). If a prompt sounds like a cross-push, STOP and double-check with Jeff first.
+- After every edit, compile and run unit tests for the edited module only (`:app:testDebugUnitTest :app:assembleDebug` or `:wear:testDebugUnitTest :wear:assembleDebug`).
+- Never run `adb install` or push to a device unless explicitly asked. Do not run `adb kill-server`.

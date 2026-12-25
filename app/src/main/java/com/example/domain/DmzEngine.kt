@@ -866,6 +866,21 @@ object DmzEngine {
       .sumOf { (it.remainingTotalCents ?: it.currentDueAmountCents).coerceAtLeast(0L) }
 
   /**
+   * Remaining payable balance for a phone DMZ card.
+   * Uses the same remainingTotalCents source of truth (with currentDue fallback) as
+   * [calculateTotalBnplRemainingCents]. Interest is already included in that payable total.
+   * Returns null for bills, single remaining payments, and cleared plans so those cards
+   * keep showing only the next payment.
+   */
+  fun cardRemainingBalanceCents(item: DmzItem): Long? {
+    if (item.type != DmzItemType.BNPL) return null
+    val remCount = (item.remainingCount ?: 1).coerceAtLeast(1)
+    if (remCount <= 1) return null
+    val remTotal = (item.remainingTotalCents ?: item.currentDueAmountCents).coerceAtLeast(0L)
+    return remTotal.takeIf { it > 0L }
+  }
+
+  /**
    * Projects all remaining installments for an existing BNPL item, honoring its current due
    * amount (including rolled/stacked or mid-cycle partial adjustments), optional custom regular
    * payment override, and exact final-payment remainder so the projected sum always equals

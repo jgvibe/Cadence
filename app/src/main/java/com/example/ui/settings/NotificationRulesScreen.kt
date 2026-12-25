@@ -1,14 +1,18 @@
 package com.example.ui.settings
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.Build
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -48,8 +52,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,6 +69,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -94,13 +100,19 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -108,8 +120,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.alerts.WatchtowerAlertNotifier
 import com.example.data.RecentNotificationStore
 import com.example.domain.WatchtowerStage1Helper
+import com.example.model.WatchtowerMatchNotificationMode
 import com.example.model.Account
 import com.example.model.Category
 import com.example.model.CategoryKind
@@ -126,6 +140,8 @@ import com.example.ui.theme.CadenceTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -191,10 +207,19 @@ private fun loadInstalledApps(context: Context): List<AppInfo> {
   }.sortedBy { it.label.lowercase(Locale.getDefault()) }
 }
 
+private val appIconCache = mutableMapOf<String, ImageBitmap?>()
+
 private fun loadAppIcon(context: Context, packageName: String): ImageBitmap? {
-  return runCatching {
+  synchronized(appIconCache) {
+    if (appIconCache.containsKey(packageName)) return appIconCache[packageName]
+  }
+  val loaded = runCatching {
     context.packageManager.getApplicationIcon(packageName).toImageBitmap()
   }.getOrNull()
+  synchronized(appIconCache) {
+    appIconCache[packageName] = loaded
+  }
+  return loaded
 }
 
 private fun isNotificationListenerEnabled(context: Context): Boolean {
@@ -202,6 +227,7 @@ private fun isNotificationListenerEnabled(context: Context): Boolean {
 }
 
 internal const val WATCHTOWER_RECENT_PICKER_LIMIT = RecentNotificationStore.MAX_RECENT_ITEMS
+internal const val WATCHTOWER_RULE_LOG_PICKER_LIMIT = com.example.domain.WatchtowerRuleEngine.MAX_HISTORY_ENTRIES
 
 private enum class WatchtowerTab {
   RULES,
@@ -241,14 +267,146 @@ internal fun recentItemsForPicker(
     .take(limit)
 }
 
+// TEMPORARY: debugger posts cannot fake notification dates, so hydration draws a month
+// separator every 50 rows. Set to 0 after the visual proof and use real date grouping.
+internal const val WATCHTOWER_DEMO_SEPARATOR_EVERY_N = 50
+
+private fun watchtowerTabFromName(name: String): WatchtowerTab =
+  WatchtowerTab.entries.firstOrNull { it.name == name } ?: WatchtowerTab.RULES
+
 internal fun recentHistoryForPicker(
   history: List<WatchtowerHistoryEntry>,
-  limit: Int = WATCHTOWER_RECENT_PICKER_LIMIT
+  limit: Int = WATCHTOWER_RULE_LOG_PICKER_LIMIT
 ): List<WatchtowerHistoryEntry> {
   if (limit <= 0) return emptyList()
   return history
     .sortedByDescending { it.timestampMillis }
     .take(limit)
+}
+
+internal fun recentItemMatchesQuery(item: RecentNotificationItem, query: String): Boolean {
+  val needle = query.trim()
+  if (needle.isEmpty()) return true
+  val amount = item.parsedAmount?.let { String.format(java.util.Locale.US, "%.2f", it) }.orEmpty()
+  return listOf(item.appLabel, item.packageName, item.title, item.body, amount)
+    .any { it.contains(needle, ignoreCase = true) }
+}
+
+internal fun recentSearchAmountTotal(items: List<RecentNotificationItem>): Double =
+  items.mapNotNull { amount ->
+    amount.parsedAmount?.takeIf { it.isFinite() && it > 0.0 }
+  }.sum()
+
+internal data class WatchtowerRecentRow(
+  val month: YearMonth? = null,
+  val day: LocalDate? = null,
+  val item: RecentNotificationItem? = null,
+)
+
+internal data class WatchtowerRuleLogRow(
+  val month: YearMonth? = null,
+  val day: LocalDate? = null,
+  val entry: WatchtowerHistoryEntry? = null,
+)
+
+internal fun watchtowerLocalDate(
+  timestampMillis: Long,
+  zoneId: ZoneId = ZoneId.systemDefault(),
+): LocalDate = Instant.ofEpochMilli(timestampMillis).atZone(zoneId).toLocalDate()
+
+internal fun watchtowerMonthBanner(yearMonth: YearMonth): String =
+  "${yearMonth.month.name} ${yearMonth.year}"
+
+internal fun watchtowerDayBanner(date: LocalDate): String =
+  date.format(DateTimeFormatter.ofPattern("MMM d", Locale.CANADA))
+
+internal fun watchtowerPillRowFill(
+  cardColor: Color,
+  amountBg: Color,
+  hasAmountPill: Boolean,
+  statusBg: Color?,
+): Color = when {
+  hasAmountPill && statusBg != null && statusBg != amountBg -> lerp(amountBg, statusBg, 0.5f)
+  hasAmountPill -> amountBg
+  statusBg != null -> statusBg
+  else -> cardColor
+}
+
+internal fun watchtowerPillRowAccent(
+  amountAccent: Color,
+  hasAmountPill: Boolean,
+  statusAccent: Color?,
+): Color? = when {
+  hasAmountPill && statusAccent != null && statusAccent != amountAccent ->
+    lerp(amountAccent, statusAccent, 0.5f)
+  hasAmountPill -> amountAccent
+  else -> statusAccent
+}
+
+internal fun demoRecentHistoryRowsEveryN(
+  items: List<RecentNotificationItem>,
+  everyN: Int = WATCHTOWER_DEMO_SEPARATOR_EVERY_N,
+  startMonth: YearMonth = YearMonth.of(2026, 12),
+): List<WatchtowerRecentRow> {
+  if (items.isEmpty() || everyN <= 0) return recentHistoryRows(items)
+  val rows = ArrayList<WatchtowerRecentRow>(items.size + (items.size / everyN) + 1)
+  items.forEachIndexed { index, item ->
+    if (index % everyN == 0) {
+      rows.add(WatchtowerRecentRow(month = startMonth.minusMonths((index / everyN).toLong())))
+    }
+    rows.add(WatchtowerRecentRow(item = item))
+  }
+  return rows
+}
+
+internal fun recentHistoryRows(
+  items: List<RecentNotificationItem>,
+  zoneId: ZoneId = ZoneId.systemDefault(),
+): List<WatchtowerRecentRow> {
+  if (items.isEmpty()) return emptyList()
+  val rows = ArrayList<WatchtowerRecentRow>(items.size + 16)
+  var lastMonth: YearMonth? = null
+  var lastDay: LocalDate? = null
+  for (item in items) {
+    val day = watchtowerLocalDate(item.timestampMillis, zoneId)
+    val month = YearMonth.from(day)
+    if (month != lastMonth) {
+      rows.add(WatchtowerRecentRow(month = month))
+      lastMonth = month
+      lastDay = null
+    }
+    if (day != lastDay) {
+      rows.add(WatchtowerRecentRow(day = day))
+      lastDay = day
+    }
+    rows.add(WatchtowerRecentRow(item = item))
+  }
+  return rows
+}
+
+internal fun ruleLogHistoryRows(
+  entries: List<WatchtowerHistoryEntry>,
+  zoneId: ZoneId = ZoneId.systemDefault(),
+): List<WatchtowerRuleLogRow> {
+  if (entries.isEmpty()) return emptyList()
+  val rows = ArrayList<WatchtowerRuleLogRow>(entries.size + 16)
+  var lastMonth: YearMonth? = null
+  var lastDay: LocalDate? = null
+  for (entry in entries) {
+    val day = watchtowerLocalDate(entry.timestampMillis, zoneId)
+    val month = YearMonth.from(day)
+    if (month != lastMonth) {
+      rows.add(WatchtowerRuleLogRow(month = month))
+      lastMonth = month
+      lastDay = null
+    }
+    if (day != lastDay) {
+      rows.add(WatchtowerRuleLogRow(day = day))
+      lastDay = day
+    }
+    rows.add(WatchtowerRuleLogRow(entry = entry))
+  }
+  return rows
 }
 
 internal fun buildPrefillFromHistoryEntry(entry: WatchtowerHistoryEntry): WatchtowerRulePrefill {
@@ -274,9 +432,21 @@ fun NotificationRulesScreen(
   val lifecycleOwner = LocalLifecycleOwner.current
   var listenerGranted by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
   val recentNotifications by viewModel.recentNotifications.collectAsStateWithLifecycle()
+  val notificationPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { }
 
   LaunchedEffect(Unit) {
     viewModel.refreshRecentNotifications()
+    WatchtowerAlertNotifier.ensureChannels(context)
+    val mode = state.data.settings.watchtowerMatchNotificationMode
+    if (
+      mode != WatchtowerMatchNotificationMode.OFF &&
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      !WatchtowerAlertNotifier.hasNotificationPermission(context)
+    ) {
+      notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
   }
 
   DisposableEffect(lifecycleOwner) {
@@ -320,7 +490,7 @@ fun NotificationRulesScreen(
         wizardSeedItem = null
       },
       onSave = { savedRule ->
-        viewModel.saveNotificationRule(savedRule)
+        viewModel.saveNotificationRule(savedRule, offerHistoryReplay = true)
         wizardAppPickerState = null
         wizardSeedItem = null
         isCreatingNew = false
@@ -364,7 +534,6 @@ fun NotificationRulesScreen(
       recentItems = recentNotifications,
       parkedItems = state.data.activeParkedNotifications,
       stage1Enabled = WatchtowerStage1Helper.isEnabled,
-      onRefreshRecent = { viewModel.refreshRecentNotifications() },
       onSelectRecentForWizard = { item ->
         wizardSeedItem = item
       },
@@ -387,7 +556,7 @@ fun NotificationRulesScreen(
         prefillText = null
       },
       onSave = { savedRule ->
-        viewModel.saveNotificationRule(savedRule)
+        viewModel.saveNotificationRule(savedRule, offerHistoryReplay = true)
         isCreatingNew = false
         editingRule = null
         prefillPackage = null
@@ -417,11 +586,19 @@ fun NotificationRulesScreen(
       listOf(WatchtowerTab.RULES, WatchtowerTab.HISTORY)
     }
   }
-  var selectedTab by remember { mutableStateOf(WatchtowerTab.RULES) }
+  val storedWatchtowerTab by viewModel.watchtowerTab.collectAsStateWithLifecycle()
+  var selectedTab by remember {
+    mutableStateOf(watchtowerTabFromName(storedWatchtowerTab))
+  }
   var historySubMode by remember { mutableStateOf(WatchtowerHistorySubMode.ROLLING_RECENT) }
+  var historySearchQuery by remember { mutableStateOf("") }
+  LaunchedEffect(storedWatchtowerTab) {
+    selectedTab = watchtowerTabFromName(storedWatchtowerTab)
+  }
   LaunchedEffect(tabs) {
     if (selectedTab !in tabs) {
       selectedTab = WatchtowerTab.RULES
+      viewModel.setWatchtowerTab(WatchtowerTab.RULES.name)
     }
   }
   val selectedTabIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
@@ -441,8 +618,59 @@ fun NotificationRulesScreen(
       )
     }
   }
+  val filteredRecent = remember(rollingRecent, historySearchQuery) {
+    rollingRecent.filter { recentItemMatchesQuery(it, historySearchQuery) }
+  }
+  val filteredRecentRows = remember(filteredRecent) {
+    if (WATCHTOWER_DEMO_SEPARATOR_EVERY_N > 0) demoRecentHistoryRowsEveryN(filteredRecent)
+    else recentHistoryRows(filteredRecent)
+  }
+  val filteredRecentTotal = remember(filteredRecent) { recentSearchAmountTotal(filteredRecent) }
   val matchedRuleHistory = remember(state.data.watchtowerHistory) {
     state.data.watchtowerHistory.filter { it.outcome != WatchtowerOutcome.SKIPPED }
+  }
+  val matchedRuleHistoryRows = remember(matchedRuleHistory) { ruleLogHistoryRows(matchedRuleHistory) }
+
+  state.ruleReplayPreview?.let { preview ->
+    val totalLabel = String.format(Locale.US, "$%.2f", preview.totalAmountCents / 100.0)
+    AlertDialog(
+      onDismissRequest = { viewModel.dismissRuleReplayPreview() },
+      containerColor = tokens.cardColor,
+      modifier = Modifier.testTag("watchtower_rule_replay_dialog"),
+      title = {
+        Text(
+          text = "Apply rule to past History?",
+          color = tokens.textPrimary,
+          fontWeight = FontWeight.Bold,
+        )
+      },
+      text = {
+        Text(
+          text = if (preview.matchCount == 1) {
+            "1 unhandled History row matches this rule, totaling $totalLabel. Apply it on the original notification dates?"
+          } else {
+            "${preview.matchCount} unhandled History rows match this rule, totaling $totalLabel. Apply them on the original notification dates?"
+          },
+          color = tokens.textPrimary,
+        )
+      },
+      confirmButton = {
+        TextButton(
+          onClick = { viewModel.confirmRuleReplay() },
+          modifier = Modifier.testTag("watchtower_rule_replay_confirm"),
+        ) {
+          Text("Apply", color = colorScheme.primary, fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { viewModel.dismissRuleReplayPreview() },
+          modifier = Modifier.testTag("watchtower_rule_replay_dismiss"),
+        ) {
+          Text("Not now", color = tokens.textSecondary, fontWeight = FontWeight.SemiBold)
+        }
+      },
+    )
   }
 
   Scaffold(
@@ -533,10 +761,9 @@ fun NotificationRulesScreen(
               val isSelected = selectedTab == tab
               val label = when (tab) {
                 WatchtowerTab.RULES -> "Rules"
-                WatchtowerTab.PARKED -> when {
-                  parkedNotifications.isNotEmpty() -> "Parked (${parkedNotifications.size})"
-                  nearMatchPrompts.isNotEmpty() -> "Parked •"
-                  else -> "Parked"
+                WatchtowerTab.PARKED -> {
+                  val waiting = parkedNotifications.size + nearMatchPrompts.size
+                  if (waiting > 0) "Review ($waiting)" else "Review"
                 }
                 WatchtowerTab.HISTORY -> if (rollingRecent.isNotEmpty()) {
                   "History (${rollingRecent.size})"
@@ -546,7 +773,10 @@ fun NotificationRulesScreen(
               }
               Tab(
                 selected = isSelected,
-                onClick = { selectedTab = tab },
+                onClick = {
+                  selectedTab = tab
+                  viewModel.setWatchtowerTab(tab.name)
+                },
                 text = {
                   Text(
                     text = label,
@@ -616,13 +846,16 @@ fun NotificationRulesScreen(
             item(key = "watchtower_settings_accordion") {
               WatchtowerNotificationSettingsCard(
                 mode = state.data.settings.watchtowerMatchNotificationMode,
-                alertSoundEnabled = state.data.settings.watchtowerAlertSoundEnabled,
                 onSelectMode = { mode ->
                   viewModel.updateWatchtowerMatchNotificationMode(mode)
+                  if (
+                    mode != WatchtowerMatchNotificationMode.OFF &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !WatchtowerAlertNotifier.hasNotificationPermission(context)
+                  ) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                  }
                 },
-                onToggleAlertSound = { enabled ->
-                  viewModel.updateWatchtowerAlertSoundEnabled(enabled)
-                }
               )
             }
 
@@ -680,7 +913,7 @@ fun NotificationRulesScreen(
             ) {
               Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                  text = "No parked notifications",
+                  text = "Nothing waiting",
                   style = MaterialTheme.typography.titleMedium,
                   fontWeight = FontWeight.SemiBold,
                   color = tokens.textPrimary,
@@ -688,7 +921,7 @@ fun NotificationRulesScreen(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                  text = "Unhandled finance candidates are parked here separately from the 25-item rolling history so they never get evicted.",
+                  text = "Should-see items park here. Maybe items wait here quietly. Both stay out of the 10,000-item Recent History rollover.",
                   style = MaterialTheme.typography.bodySmall,
                   color = tokens.textSecondary,
                   textAlign = TextAlign.Center
@@ -705,7 +938,7 @@ fun NotificationRulesScreen(
             ) {
               item(key = "parked_isolation_hint") {
                 Text(
-                  text = "Stored separately from the 25-item rolling history · Never evicted by incoming notifications",
+                  text = "Maybe is quiet. Parked already asked in the shade. Both stay until you act.",
                   style = MaterialTheme.typography.bodySmall,
                   color = tokens.textSecondary,
                 )
@@ -714,7 +947,7 @@ fun NotificationRulesScreen(
               if (nearMatchPrompts.isNotEmpty()) {
                 item(key = "near_match_section_header") {
                   Text(
-                    text = "Near-match suggestions (${nearMatchPrompts.size})",
+                    text = "Maybe (${nearMatchPrompts.size})",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = tokens.statusAmber,
@@ -735,10 +968,10 @@ fun NotificationRulesScreen(
               }
 
               if (parkedNotifications.isNotEmpty()) {
-                if (nearMatchPrompts.isNotEmpty()) {
+                if (nearMatchPrompts.isNotEmpty() || parkedNotifications.isNotEmpty()) {
                   item(key = "parked_queue_header") {
                     Text(
-                      text = "Parked queue (${parkedNotifications.size})",
+                      text = "Parked (${parkedNotifications.size})",
                       style = MaterialTheme.typography.labelLarge,
                       fontWeight = FontWeight.Bold,
                       color = tokens.textPrimary,
@@ -769,56 +1002,43 @@ fun NotificationRulesScreen(
           Row(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+              .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
           ) {
-            Row(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalAlignment = Alignment.CenterVertically
+            val isRollingSelected = historySubMode == WatchtowerHistorySubMode.ROLLING_RECENT
+            Surface(
+              modifier = Modifier
+                .clip(tokens.chipShape)
+                .clickable { historySubMode = WatchtowerHistorySubMode.ROLLING_RECENT },
+              shape = tokens.chipShape,
+              color = if (isRollingSelected) colorScheme.primary.copy(alpha = 0.16f) else tokens.cardColor,
+              border = tokens.chipBorder(selected = isRollingSelected)
             ) {
-              val isRollingSelected = historySubMode == WatchtowerHistorySubMode.ROLLING_RECENT
-              Surface(
-                modifier = Modifier
-                  .clip(tokens.chipShape)
-                  .clickable { historySubMode = WatchtowerHistorySubMode.ROLLING_RECENT },
-                shape = tokens.chipShape,
-                color = if (isRollingSelected) colorScheme.primary.copy(alpha = 0.16f) else tokens.cardColor,
-                border = tokens.chipBorder(selected = isRollingSelected)
-              ) {
-                Text(
-                  text = "Recent (${rollingRecent.size}/$WATCHTOWER_RECENT_PICKER_LIMIT)",
-                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = if (isRollingSelected) FontWeight.Bold else FontWeight.Medium,
-                  color = if (isRollingSelected) colorScheme.primary else tokens.textSecondary
-                )
-              }
-
-              val isRuleLogSelected = historySubMode == WatchtowerHistorySubMode.RULE_LOG
-              Surface(
-                modifier = Modifier
-                  .clip(tokens.chipShape)
-                  .clickable { historySubMode = WatchtowerHistorySubMode.RULE_LOG },
-                shape = tokens.chipShape,
-                color = if (isRuleLogSelected) colorScheme.primary.copy(alpha = 0.16f) else tokens.cardColor,
-                border = tokens.chipBorder(selected = isRuleLogSelected)
-              ) {
-                Text(
-                  text = "Rule Log (${matchedRuleHistory.size})",
-                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = if (isRuleLogSelected) FontWeight.Bold else FontWeight.Medium,
-                  color = if (isRuleLogSelected) colorScheme.primary else tokens.textSecondary
-                )
-              }
+              Text(
+                text = "Recent (${rollingRecent.size}/$WATCHTOWER_RECENT_PICKER_LIMIT)",
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isRollingSelected) FontWeight.Bold else FontWeight.Medium,
+                color = if (isRollingSelected) colorScheme.primary else tokens.textSecondary
+              )
             }
 
-            IconButton(onClick = { viewModel.refreshRecentNotifications() }) {
-              Icon(
-                imageVector = Icons.Filled.Refresh,
-                contentDescription = "Sync notification shade",
-                tint = colorScheme.primary
+            val isRuleLogSelected = historySubMode == WatchtowerHistorySubMode.RULE_LOG
+            Surface(
+              modifier = Modifier
+                .clip(tokens.chipShape)
+                .clickable { historySubMode = WatchtowerHistorySubMode.RULE_LOG },
+              shape = tokens.chipShape,
+              color = if (isRuleLogSelected) colorScheme.primary.copy(alpha = 0.16f) else tokens.cardColor,
+              border = tokens.chipBorder(selected = isRuleLogSelected)
+            ) {
+              Text(
+                text = "Rule Log (${matchedRuleHistory.size})",
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isRuleLogSelected) FontWeight.Bold else FontWeight.Medium,
+                color = if (isRuleLogSelected) colorScheme.primary else tokens.textSecondary
               )
             }
           }
@@ -842,7 +1062,7 @@ fun NotificationRulesScreen(
                   )
                   Spacer(modifier = Modifier.height(4.dp))
                   Text(
-                    text = "Watchtower keeps a rolling buffer of your latest 25 notifications across all apps. Each item lets you Create Rule or take a One-Time Action.",
+                    text = "Watchtower keeps your latest 10,000 notifications across all apps. Search them, Create Rule, or take a One-Time Action.",
                     style = MaterialTheme.typography.bodySmall,
                     color = tokens.textSecondary,
                     textAlign = TextAlign.Center
@@ -850,29 +1070,91 @@ fun NotificationRulesScreen(
                 }
               }
             } else {
-              LazyColumn(
+              Column(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .weight(1f),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                  .weight(1f)
               ) {
-                items(rollingRecent, key = { it.id }) { item ->
-                  val alreadyParked = stage1Enabled && WatchtowerStage1Helper.isItemParked(item, parkedNotifications)
-                  val showNearMatch = WatchtowerStage1Helper.shouldOfferNearMatchPrompt(
-                    item = item,
-                    parkedItems = parkedNotifications,
-                    enabled = stage1Enabled,
-                  )
-                  RecentNotificationCard(
-                    item = item,
-                    isAlreadyParked = alreadyParked,
-                    showNearMatchPrompt = showNearMatch,
-                    onCreateRule = { wizardSeedItem = item },
-                    onOneTimeAction = { viewModel.startOneTimeActionFromRecent(item) },
-                    onParkNearMatch = { viewModel.parkRecentNotification(item) },
-                    onDismissNearMatch = { viewModel.dismissNearMatchPrompt(item.id) },
-                  )
+                OutlinedTextField(
+                  value = historySearchQuery,
+                  onValueChange = { historySearchQuery = it },
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .testTag("watchtower_history_search"),
+                  singleLine = true,
+                  placeholder = { Text("Search app, title, body, or amount") },
+                  leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                  trailingIcon = {
+                    if (historySearchQuery.isNotEmpty()) {
+                      IconButton(onClick = { historySearchQuery = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                      }
+                    }
+                  },
+                )
+                Text(
+                  text = if (historySearchQuery.isBlank()) {
+                    "${filteredRecent.size} saved"
+                  } else {
+                    "${filteredRecent.size} hits · $${String.format(Locale.US, "%.2f", filteredRecentTotal)}"
+                  },
+                  modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = tokens.textSecondary,
+                )
+                if (filteredRecent.isEmpty()) {
+                  Box(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .weight(1f)
+                      .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                  ) {
+                    Text(
+                      text = "No matching notifications",
+                      style = MaterialTheme.typography.titleMedium,
+                      color = tokens.textPrimary,
+                    )
+                  }
+                } else {
+                  LazyColumn(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .weight(1f),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                  ) {
+                    filteredRecentRows.forEach { row ->
+                      when {
+                        row.month != null -> item(key = "recent_month_${row.month}") {
+                          WatchtowerMonthBanner(row.month)
+                        }
+                        row.day != null -> item(key = "recent_day_${row.day}") {
+                          WatchtowerDayBanner(row.day)
+                        }
+                        row.item != null -> item(key = row.item.id) {
+                          val item = row.item
+                          val alreadyParked = stage1Enabled && WatchtowerStage1Helper.isItemParked(item, parkedNotifications)
+                          val showNearMatch = WatchtowerStage1Helper.shouldOfferNearMatchPrompt(
+                            item = item,
+                            parkedItems = parkedNotifications,
+                            enabled = stage1Enabled,
+                          )
+                          RecentNotificationCard(
+                            item = item,
+                            isAlreadyParked = alreadyParked,
+                            showNearMatchPrompt = showNearMatch,
+                            collapsible = true,
+                            onCreateRule = { wizardSeedItem = item },
+                            onOneTimeAction = { viewModel.startOneTimeActionFromRecent(item) },
+                            onParkNearMatch = { viewModel.parkRecentNotification(item) },
+                            onDismissNearMatch = { viewModel.dismissNearMatchPrompt(item.id) },
+                          )
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -908,28 +1190,40 @@ fun NotificationRulesScreen(
                   .fillMaxWidth()
                   .weight(1f),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
               ) {
-                items(matchedRuleHistory, key = { it.id }) { entry ->
-                  WatchtowerHistoryCard(
-                    entry = entry,
-                    onCreateRule = {
-                      wizardSeedItem = RecentNotificationItem(
-                        id = entry.id,
-                        packageName = entry.packageName,
-                        appLabel = entry.appLabel,
-                        title = entry.title,
-                        body = entry.body,
-                        timestampMillis = entry.timestampMillis,
-                        parsedAmount = entry.parsedAmount,
-                        ruleHandled = true,
-                        matchedRuleId = entry.matchedRuleId,
-                      )
-                    },
-                    onOneTimeAction = {
-                      viewModel.startOneTimeActionFromHistory(entry)
+                matchedRuleHistoryRows.forEach { row ->
+                  when {
+                    row.month != null -> item(key = "rule_month_${row.month}") {
+                      WatchtowerMonthBanner(row.month)
                     }
-                  )
+                    row.day != null -> item(key = "rule_day_${row.day}") {
+                      WatchtowerDayBanner(row.day)
+                    }
+                    row.entry != null -> item(key = row.entry.id) {
+                      val entry = row.entry
+                      WatchtowerHistoryCard(
+                        entry = entry,
+                        collapsible = true,
+                        onCreateRule = {
+                          wizardSeedItem = RecentNotificationItem(
+                            id = entry.id,
+                            packageName = entry.packageName,
+                            appLabel = entry.appLabel,
+                            title = entry.title,
+                            body = entry.body,
+                            timestampMillis = entry.timestampMillis,
+                            parsedAmount = entry.parsedAmount,
+                            ruleHandled = true,
+                            matchedRuleId = entry.matchedRuleId,
+                          )
+                        },
+                        onOneTimeAction = {
+                          viewModel.startOneTimeActionFromHistory(entry)
+                        }
+                      )
+                    }
+                  }
                 }
               }
             }
@@ -943,27 +1237,18 @@ fun NotificationRulesScreen(
 @Composable
 private fun WatchtowerAsciiBanner(modifier: Modifier = Modifier) {
   val asciiRows = listOf(
-    "            o---._,'                 ",
-    "            |      \\_                ",
-    "            |   ._,' `               ",
-    "            |                        ",
-    "            |                        ",
-    "          _ _ j _ _                  ",
-    "      [_][_][_][_][_]                ",
-    "     [_j_j_j_j_j_j_j_]               ",
-    "        [_j_j_j_j_]                  ",
-    "        [_j_j_j_j_]                  ",
-    "       [_j_j/M\\_j_j]                 ",
-    "       [_j_// \\\\_j_]                 ",
-    "       [_j_|   |_j_]                 ",
-    "       [_j_|___|_j_]                 ",
-    "        [_j_j_j_j_]                  ",
-    "        [_j_j_j_j_]                  ",
-    "        [_j_j_j_j_]                  ",
-    "     _ _ _[_j_j_j_j_]_ _ _           ",
-    "   [_][_][_][_j_j_j_j_][_][_][_]       ",
-    "    _ j _ j [j_j_j_j_j_]j _ j _        ",
-    "     j   j  [ j j j j ]  j   j           "
+    "            [] [] [] []            ",
+    "           _|__|__|__|_            ",
+    "          | []  []  [] |           ",
+    "          |____________|           ",
+    "          |  |      |  |           ",
+    "          |  |  []  |  |           ",
+    "          |  |      |  |           ",
+    "          |  |  []  |  |           ",
+    "          |  | .--. |  |           ",
+    "          |  ||    ||  |           ",
+    "          |__||____||__|           ",
+    "         /______________\\          "
   )
 
   val tokens = CadenceTheme.tokens
@@ -1017,10 +1302,8 @@ private fun WatchtowerAsciiBanner(modifier: Modifier = Modifier) {
 
 @Composable
 private fun WatchtowerNotificationSettingsCard(
-  mode: com.example.model.WatchtowerMatchNotificationMode,
-  alertSoundEnabled: Boolean,
-  onSelectMode: (com.example.model.WatchtowerMatchNotificationMode) -> Unit,
-  onToggleAlertSound: (Boolean) -> Unit,
+  mode: WatchtowerMatchNotificationMode,
+  onSelectMode: (WatchtowerMatchNotificationMode) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val tokens = CadenceTheme.tokens
@@ -1028,9 +1311,15 @@ private fun WatchtowerNotificationSettingsCard(
   var expanded by remember { mutableStateOf(false) }
 
   val summaryText = when (mode) {
-    com.example.model.WatchtowerMatchNotificationMode.SHOW -> "Show"
-    com.example.model.WatchtowerMatchNotificationMode.SILENT -> "Silent"
-    com.example.model.WatchtowerMatchNotificationMode.OFF -> "Off"
+    WatchtowerMatchNotificationMode.SHOW -> "Show"
+    WatchtowerMatchNotificationMode.SILENT -> "Silent"
+    WatchtowerMatchNotificationMode.OFF -> "Off"
+  }
+  val soundLabel = if (mode == WatchtowerMatchNotificationMode.SHOW) "On" else "Off"
+  val soundDetail = when (mode) {
+    WatchtowerMatchNotificationMode.SHOW -> "Chime and shade alert when Watchtower posts"
+    WatchtowerMatchNotificationMode.SILENT -> "Shade alert only"
+    WatchtowerMatchNotificationMode.OFF -> "Watchtower alerts are off"
   }
 
   SettingsAccordionCard(
@@ -1064,9 +1353,9 @@ private fun WatchtowerNotificationSettingsCard(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         val modes = listOf(
-          com.example.model.WatchtowerMatchNotificationMode.SHOW to "Show",
-          com.example.model.WatchtowerMatchNotificationMode.SILENT to "Silent",
-          com.example.model.WatchtowerMatchNotificationMode.OFF to "Off",
+          WatchtowerMatchNotificationMode.SHOW to "Show",
+          WatchtowerMatchNotificationMode.SILENT to "Silent",
+          WatchtowerMatchNotificationMode.OFF to "Off",
         )
         modes.forEach { (m, label) ->
           val selected = mode == m
@@ -1110,7 +1399,7 @@ private fun WatchtowerNotificationSettingsCard(
             color = tokens.textPrimary
           )
           Text(
-            text = "Chime on match (Bones foundation / Silent for now)",
+            text = soundDetail,
             style = MaterialTheme.typography.bodySmall,
             color = tokens.textSecondary
           )
@@ -1121,7 +1410,7 @@ private fun WatchtowerNotificationSettingsCard(
           border = tokens.cardBorder()
         ) {
           Text(
-            text = "Silent",
+            text = soundLabel,
             style = MaterialTheme.typography.labelSmall,
             color = tokens.textTertiary,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -1478,9 +1767,64 @@ private fun WatchtowerParkedCard(
   }
 }
 
+private fun Modifier.watchtowerFullBleed(horizontalInset: Dp): Modifier = layout { measurable, constraints ->
+  val insetPx = horizontalInset.roundToPx()
+  val wide = constraints.copy(
+    minWidth = constraints.maxWidth + insetPx * 2,
+    maxWidth = constraints.maxWidth + insetPx * 2,
+  )
+  val placeable = measurable.measure(wide)
+  layout(constraints.maxWidth, placeable.height) {
+    placeable.place(-insetPx, 0)
+  }
+}
+
+@Composable
+private fun WatchtowerMonthBanner(
+  yearMonth: YearMonth,
+  fullBleedInset: Dp = 16.dp,
+) {
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .watchtowerFullBleed(fullBleedInset)
+      .padding(vertical = 28.dp)
+      .testTag("watchtower_month_banner_${yearMonth}"),
+  ) {
+    Text(
+      text = watchtowerMonthBanner(yearMonth),
+      modifier = Modifier
+        .fillMaxWidth()
+        .background(Color.White)
+        .padding(horizontal = 16.dp, vertical = 18.dp),
+      style = MaterialTheme.typography.titleSmall,
+      fontWeight = FontWeight.Black,
+      color = Color.Black,
+      letterSpacing = 1.2.sp,
+      textAlign = TextAlign.Center,
+    )
+  }
+}
+
+@Composable
+private fun WatchtowerDayBanner(date: LocalDate) {
+  val tokens = CadenceTheme.tokens
+  Text(
+    text = watchtowerDayBanner(date),
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(top = 2.dp)
+      .testTag("watchtower_day_banner_$date"),
+    style = MaterialTheme.typography.labelMedium,
+    fontWeight = FontWeight.SemiBold,
+    color = tokens.textSecondary,
+  )
+}
+
 @Composable
 private fun WatchtowerHistoryCard(
   entry: WatchtowerHistoryEntry,
+  collapsible: Boolean = false,
   onCreateRule: () -> Unit,
   onOneTimeAction: () -> Unit,
 ) {
@@ -1501,21 +1845,56 @@ private fun WatchtowerHistoryCard(
     WatchtowerOutcome.SKIPPED -> "Skipped" to tokens.textSecondary
   }
 
+  var expanded by remember(entry.id) { mutableStateOf(!collapsible) }
+  val summary = listOf(entry.title, entry.body).filter { it.isNotBlank() }.joinToString(" — ")
+  val hasAmountPill = entry.parsedAmount != null && entry.parsedAmount > 0.0
+  val statusBg = when (entry.outcome) {
+    WatchtowerOutcome.EXPENSE, WatchtowerOutcome.INCOME -> tokens.statusGreenBg
+    WatchtowerOutcome.INBOX -> tokens.statusAmberBg
+    WatchtowerOutcome.IGNORED, WatchtowerOutcome.SKIPPED ->
+      lerp(tokens.cardColor, tokens.textSecondary, 0.16f)
+  }
+  val rowFill = watchtowerPillRowFill(
+    cardColor = tokens.cardColor,
+    amountBg = tokens.statusGreenBg,
+    hasAmountPill = hasAmountPill,
+    statusBg = statusBg,
+  )
+  val rowAccent = watchtowerPillRowAccent(
+    amountAccent = tokens.statusGreen,
+    hasAmountPill = hasAmountPill,
+    statusAccent = badgeColor,
+  )
+
   Surface(
-    modifier = Modifier.fillMaxWidth(),
+    modifier = Modifier
+      .fillMaxWidth()
+      .then(
+        if (collapsible) {
+          Modifier
+            .clickable { expanded = !expanded }
+            .testTag("watchtower_history_row_${entry.id}")
+        } else {
+          Modifier
+        }
+      ),
     shape = tokens.cardShape,
-    color = tokens.cardColor,
-    border = tokens.cardBorder()
+    color = rowFill,
+    border = if (rowAccent != null) {
+      BorderStroke(tokens.cardBorderWidth.coerceAtLeast(1.dp), rowAccent.copy(alpha = 0.42f))
+    } else {
+      tokens.cardBorder()
+    }
   ) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 14.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp)
+        .padding(horizontal = 14.dp, vertical = if (expanded) 12.dp else 8.dp),
+      verticalArrangement = Arrangement.spacedBy(if (expanded) 10.dp else 4.dp)
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
       ) {
         if (icon != null) {
@@ -1523,13 +1902,13 @@ private fun WatchtowerHistoryCard(
             bitmap = icon,
             contentDescription = null,
             modifier = Modifier
-              .size(34.dp)
+              .size(if (expanded) 34.dp else 24.dp)
               .clip(tokens.smallShape)
           )
         } else {
           Box(
             modifier = Modifier
-              .size(34.dp)
+              .size(if (expanded) 34.dp else 24.dp)
               .clip(CircleShape)
               .background(colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center
@@ -1538,7 +1917,7 @@ private fun WatchtowerHistoryCard(
               imageVector = Icons.Filled.NotificationsActive,
               contentDescription = null,
               tint = tokens.textSecondary,
-              modifier = Modifier.size(18.dp)
+              modifier = Modifier.size(if (expanded) 18.dp else 14.dp)
             )
           }
         }
@@ -1588,31 +1967,42 @@ private fun WatchtowerHistoryCard(
                   color = badgeColor
                 )
               }
+              if (collapsible) {
+                Icon(
+                  imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                  contentDescription = if (expanded) "Collapse" else "Expand",
+                  tint = tokens.textSecondary,
+                  modifier = Modifier.size(18.dp)
+                )
+              }
             }
           }
-          if (entry.title.isNotBlank() || entry.body.isNotBlank()) {
+          if (summary.isNotBlank()) {
             Text(
-              text = listOf(entry.title, entry.body).filter { it.isNotBlank() }.joinToString(" — "),
+              text = summary,
               style = MaterialTheme.typography.bodySmall,
               color = tokens.textSecondary,
-              maxLines = 2,
+              maxLines = if (expanded) 4 else 1,
               overflow = TextOverflow.Ellipsis
             )
           }
-          Text(
-            text = timeText,
-            style = MaterialTheme.typography.labelSmall,
-            color = tokens.textSecondary.copy(alpha = 0.7f)
-          )
+          if (expanded) {
+            Text(
+              text = timeText,
+              style = MaterialTheme.typography.labelSmall,
+              color = tokens.textSecondary.copy(alpha = 0.7f)
+            )
+          }
         }
       }
 
-      HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
-
-      WatchtowerUnifiedHistoryActionsRow(
-        onCreateRule = onCreateRule,
-        onOneTimeAction = onOneTimeAction,
-      )
+      if (expanded) {
+        HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
+        WatchtowerUnifiedHistoryActionsRow(
+          onCreateRule = onCreateRule,
+          onOneTimeAction = onOneTimeAction,
+        )
+      }
     }
   }
 }
@@ -1677,7 +2067,6 @@ private fun RuleBuilderScreen(
   recentItems: List<RecentNotificationItem>,
   parkedItems: List<CaughtNotification>,
   stage1Enabled: Boolean,
-  onRefreshRecent: () -> Unit,
   onSelectRecentForWizard: (RecentNotificationItem) -> Unit,
   onOneTimeActionFromRecent: (RecentNotificationItem) -> Unit,
   onParkNearMatch: (RecentNotificationItem) -> Unit,
@@ -1748,6 +2137,7 @@ private fun RuleBuilderScreen(
   var showActionPicker by remember { mutableStateOf(false) }
   var showRecentPicker by remember { mutableStateOf(false) }
   var showDeleteConfirm by remember { mutableStateOf(false) }
+  var showMatchOrderHelp by remember { mutableStateOf(false) }
 
   val appSlotText = remember(selectedPackages, installedApps, recentPrefillPackage, recentPrefillAppLabel) {
     if (selectedPackages.isEmpty()) {
@@ -1819,10 +2209,7 @@ private fun RuleBuilderScreen(
               modifier = Modifier
                 .padding(end = 8.dp)
                 .clip(tokens.chipShape)
-                .clickable {
-                  onRefreshRecent()
-                  showRecentPicker = true
-                },
+                .clickable { showRecentPicker = true },
               shape = tokens.chipShape,
               color = tokens.cardColor,
               border = tokens.chipBorder()
@@ -2043,32 +2430,11 @@ private fun RuleBuilderScreen(
 
       Spacer(modifier = Modifier.height(20.dp))
 
-      // In-place stackable conditions card for combining dollar amount, contains, and excludes
       val hasDollarFilter = filters.any { it is WatchtowerFilterItem.HasDollarAmount }
-      Surface(
+      Column(
         modifier = Modifier.fillMaxWidth(),
-        shape = tokens.cardShape,
-        color = tokens.cardColor,
-        border = tokens.cardBorder()
+        verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(14.dp),
-          verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-          Text(
-            text = "Stackable match conditions",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = tokens.textPrimary
-          )
-          Text(
-            text = "Evaluated in order: app → dollar amount → contains → doesn't contain.",
-            style = MaterialTheme.typography.bodySmall,
-            color = tokens.textSecondary
-          )
-
           FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2148,6 +2514,29 @@ private fun RuleBuilderScreen(
                 fontWeight = FontWeight.SemiBold,
                 color = if (inlineFilterMode == 1) tokens.statusAmber else colorScheme.primary
               )
+            }
+
+            Surface(
+              modifier = Modifier
+                .clip(CircleShape)
+                .testTag("builder_match_order_help")
+                .semantics { contentDescription = "Match condition order" }
+                .clickable { showMatchOrderHelp = true },
+              shape = CircleShape,
+              color = colorScheme.surfaceVariant.copy(alpha = 0.5f),
+              border = tokens.chipBorder(selected = false)
+            ) {
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(32.dp)
+              ) {
+                Text(
+                  text = "?",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                  color = tokens.textSecondary
+                )
+              }
             }
           }
 
@@ -2242,9 +2631,27 @@ private fun RuleBuilderScreen(
               }
             }
           }
-        }
       }
     }
+  }
+
+  if (showMatchOrderHelp) {
+    AlertDialog(
+      onDismissRequest = { showMatchOrderHelp = false },
+      containerColor = tokens.cardColor,
+      modifier = Modifier.testTag("builder_match_order_help_dialog"),
+      text = {
+        Text(
+          text = "Evaluated in order: app → dollar amount → contains → doesn't contain.",
+          color = tokens.textPrimary
+        )
+      },
+      confirmButton = {
+        TextButton(onClick = { showMatchOrderHelp = false }) {
+          Text("OK", color = colorScheme.primary, fontWeight = FontWeight.Bold)
+        }
+      }
+    )
   }
 
   if (showAppPicker) {
@@ -2312,7 +2719,6 @@ private fun RuleBuilderScreen(
       recentEntries = remember(recentItems) { recentItemsForPicker(recentItems) },
       parkedItems = parkedItems,
       stage1Enabled = stage1Enabled,
-      onRefresh = onRefreshRecent,
       onDismiss = { showRecentPicker = false },
       onCreateRule = { item ->
         showRecentPicker = false
@@ -2666,163 +3072,220 @@ private fun ActionPickerSheet(
 ) {
   val tokens = CadenceTheme.tokens
   val colorScheme = MaterialTheme.colorScheme
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val sheetHeight = (LocalConfiguration.current.screenHeightDp * 0.90f).dp
+  var pendingAction by remember(currentAction) { mutableStateOf(currentAction) }
   var selectedAccountId by remember(currentAccountId, accounts) {
     mutableStateOf(currentAccountId ?: accounts.firstOrNull()?.id)
   }
   var selectedCategoryId by remember(currentCategoryId) { mutableStateOf(currentCategoryId) }
   val expenseCategories = remember(categories) { categories.filter { it.kind == CategoryKind.EXPENSE } }
   val incomeCategories = remember(categories) { categories.filter { it.kind == CategoryKind.INCOME } }
+  val listScroll = rememberScrollState()
+
+  fun selectAction(action: NotificationActionType) {
+    pendingAction = action
+    val allowed = when (action) {
+      NotificationActionType.EXPENSE -> expenseCategories
+      NotificationActionType.INCOME -> incomeCategories
+      else -> emptyList()
+    }
+    if (selectedCategoryId != null && allowed.none { it.id == selectedCategoryId }) {
+      selectedCategoryId = null
+    }
+  }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
+    sheetState = sheetState,
     containerColor = tokens.cardColor
   ) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 16.dp)
-        .padding(bottom = 24.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp)
+        .height(sheetHeight)
+        .testTag("watchtower_action_sheet")
     ) {
-      Text(
-        text = "Choose action",
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        color = tokens.textPrimary
-      )
-
-      if (accounts.isNotEmpty()) {
+      Column(
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth()
+          .verticalScroll(listScroll)
+          .padding(horizontal = 16.dp)
+          .padding(bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
         Text(
-          text = "Target account",
-          style = MaterialTheme.typography.labelMedium,
-          color = tokens.textSecondary
+          text = "Choose action",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+          color = tokens.textPrimary
         )
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-          accounts.forEach { acc ->
-            val accSelected = selectedAccountId == acc.id
-            Surface(
-              modifier = Modifier
-                .clip(tokens.chipShape)
-                .clickable { selectedAccountId = acc.id },
-              shape = tokens.chipShape,
-              color = if (accSelected) colorScheme.primary.copy(alpha = 0.16f) else colorScheme.surfaceVariant.copy(alpha = 0.5f),
-              border = tokens.chipBorder(selected = accSelected)
-            ) {
-              Text(
-                text = acc.name,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (accSelected) FontWeight.Bold else FontWeight.Medium,
-                color = if (accSelected) colorScheme.primary else tokens.textPrimary
+
+        if (accounts.isNotEmpty()) {
+          Text(
+            text = "Target account",
+            style = MaterialTheme.typography.labelMedium,
+            color = tokens.textSecondary
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            accounts.forEach { acc ->
+              val accSelected = selectedAccountId == acc.id
+              Surface(
+                modifier = Modifier
+                  .clip(tokens.chipShape)
+                  .clickable { selectedAccountId = acc.id },
+                shape = tokens.chipShape,
+                color = if (accSelected) colorScheme.primary.copy(alpha = 0.16f) else colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                border = tokens.chipBorder(selected = accSelected)
+              ) {
+                Text(
+                  text = acc.name,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = if (accSelected) FontWeight.Bold else FontWeight.Medium,
+                  color = if (accSelected) colorScheme.primary else tokens.textPrimary
+                )
+              }
+            }
+          }
+          HorizontalDivider(color = tokens.dividerColor)
+        }
+
+        ActionOptionRow(
+          title = "Log as expense",
+          subtitle = "Automatically record an expense transaction",
+          selected = pendingAction == NotificationActionType.EXPENSE,
+          onClick = { selectAction(NotificationActionType.EXPENSE) }
+        )
+
+        if (expenseCategories.isNotEmpty()) {
+          Column(modifier = Modifier.padding(start = 16.dp)) {
+            expenseCategories.forEach { cat ->
+              ActionCategoryRow(
+                name = cat.name,
+                selected = selectedCategoryId == cat.id,
+                onClick = {
+                  val nextSelected = selectedCategoryId != cat.id
+                  selectedCategoryId = if (nextSelected) cat.id else null
+                  if (nextSelected) pendingAction = NotificationActionType.EXPENSE
+                }
               )
             }
           }
         }
+
         HorizontalDivider(color = tokens.dividerColor)
-      }
 
-      ActionOptionRow(
-        title = "Log as expense",
-        subtitle = "Automatically record an expense transaction",
-        selected = currentAction == NotificationActionType.EXPENSE,
-        onClick = {
-          val validCat = selectedCategoryId?.takeIf { id -> expenseCategories.any { it.id == id } }
-          onSelect(NotificationActionType.EXPENSE, selectedAccountId, validCat)
-        }
-      )
+        ActionOptionRow(
+          title = "Log as income",
+          subtitle = "Automatically record an income transaction",
+          selected = pendingAction == NotificationActionType.INCOME,
+          onClick = { selectAction(NotificationActionType.INCOME) }
+        )
 
-      if (expenseCategories.isNotEmpty()) {
-        LazyColumn(
-          modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 130.dp)
-            .padding(start = 16.dp)
-        ) {
-          items(expenseCategories, key = { it.id }) { cat ->
-            val isSelected = selectedCategoryId == cat.id
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                  selectedCategoryId = if (isSelected) null else cat.id
+        if (incomeCategories.isNotEmpty()) {
+          Column(modifier = Modifier.padding(start = 16.dp)) {
+            incomeCategories.forEach { cat ->
+              ActionCategoryRow(
+                name = cat.name,
+                selected = selectedCategoryId == cat.id,
+                onClick = {
+                  val nextSelected = selectedCategoryId != cat.id
+                  selectedCategoryId = if (nextSelected) cat.id else null
+                  if (nextSelected) pendingAction = NotificationActionType.INCOME
                 }
-                .padding(vertical = 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-              Text(
-                text = "Preset category: ${cat.name}",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isSelected) colorScheme.primary else tokens.textSecondary
               )
-              if (isSelected) {
-                Icon(Icons.Filled.Check, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(16.dp))
-              }
             }
           }
         }
+
+        ActionOptionRow(
+          title = "Send to inbox for review",
+          subtitle = "Hold in Cadence inbox until you confirm",
+          selected = pendingAction == NotificationActionType.INBOX,
+          onClick = { selectAction(NotificationActionType.INBOX) }
+        )
+
+        ActionOptionRow(
+          title = "Ignore",
+          subtitle = "Match and dismiss without logging",
+          selected = pendingAction == NotificationActionType.IGNORE,
+          onClick = { selectAction(NotificationActionType.IGNORE) }
+        )
       }
 
-      HorizontalDivider(color = tokens.dividerColor)
-
-      ActionOptionRow(
-        title = "Log as income",
-        subtitle = "Automatically record an income transaction",
-        selected = currentAction == NotificationActionType.INCOME,
-        onClick = {
-          val validCat = selectedCategoryId?.takeIf { id -> incomeCategories.any { it.id == id } }
-          onSelect(NotificationActionType.INCOME, selectedAccountId, validCat)
-        }
-      )
-
-      if (incomeCategories.isNotEmpty()) {
-        LazyColumn(
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(tokens.cardColor)
+          .navigationBarsPadding()
+          .padding(horizontal = 16.dp, vertical = 12.dp)
+      ) {
+        HorizontalDivider(color = tokens.dividerColor)
+        Spacer(modifier = Modifier.height(12.dp))
+        Button(
+          onClick = {
+            val action = pendingAction ?: return@Button
+            val validCategoryId = when (action) {
+              NotificationActionType.EXPENSE ->
+                selectedCategoryId?.takeIf { id -> expenseCategories.any { it.id == id } }
+              NotificationActionType.INCOME ->
+                selectedCategoryId?.takeIf { id -> incomeCategories.any { it.id == id } }
+              else -> null
+            }
+            onSelect(
+              action,
+              if (action == NotificationActionType.IGNORE) null else selectedAccountId,
+              validCategoryId
+            )
+          },
+          enabled = pendingAction != null,
           modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 130.dp)
-            .padding(start = 16.dp)
+            .height(52.dp)
+            .testTag("watchtower_action_save"),
+          shape = tokens.buttonShape,
+          colors = ButtonDefaults.buttonColors(
+            containerColor = colorScheme.primary,
+            contentColor = colorScheme.onPrimary,
+            disabledContainerColor = colorScheme.surfaceVariant,
+            disabledContentColor = tokens.textSecondary
+          )
         ) {
-          items(incomeCategories, key = { it.id }) { cat ->
-            val isSelected = selectedCategoryId == cat.id
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                  selectedCategoryId = if (isSelected) null else cat.id
-                }
-                .padding(vertical = 6.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-              Text(
-                text = "Preset category: ${cat.name}",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isSelected) colorScheme.primary else tokens.textSecondary
-              )
-              if (isSelected) {
-                Icon(Icons.Filled.Check, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(16.dp))
-              }
-            }
-          }
+          Text("Save", fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
       }
+    }
+  }
+}
 
-      ActionOptionRow(
-        title = "Send to inbox for review",
-        subtitle = "Hold in Cadence inbox until you confirm",
-        selected = currentAction == NotificationActionType.INBOX,
-        onClick = { onSelect(NotificationActionType.INBOX, selectedAccountId, null) }
-      )
-
-      ActionOptionRow(
-        title = "Ignore",
-        subtitle = "Match and dismiss without logging",
-        selected = currentAction == NotificationActionType.IGNORE,
-        onClick = { onSelect(NotificationActionType.IGNORE, null, null) }
-      )
+@Composable
+private fun ActionCategoryRow(
+  name: String,
+  selected: Boolean,
+  onClick: () -> Unit
+) {
+  val tokens = CadenceTheme.tokens
+  val colorScheme = MaterialTheme.colorScheme
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable(onClick = onClick)
+      .padding(vertical = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween
+  ) {
+    Text(
+      text = "Preset category: $name",
+      style = MaterialTheme.typography.bodySmall,
+      color = if (selected) colorScheme.primary else tokens.textSecondary
+    )
+    if (selected) {
+      Icon(Icons.Filled.Check, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(16.dp))
     }
   }
 }
@@ -2877,7 +3340,6 @@ private fun RecentNotificationsSheet(
   recentEntries: List<RecentNotificationItem>,
   parkedItems: List<CaughtNotification>,
   stage1Enabled: Boolean,
-  onRefresh: () -> Unit,
   onDismiss: () -> Unit,
   onCreateRule: (RecentNotificationItem) -> Unit,
   onOneTimeAction: (RecentNotificationItem) -> Unit,
@@ -2885,7 +3347,11 @@ private fun RecentNotificationsSheet(
   onDismissNearMatch: (String) -> Unit,
 ) {
   val tokens = CadenceTheme.tokens
-  val colorScheme = MaterialTheme.colorScheme
+  var pickerSearchQuery by remember { mutableStateOf("") }
+  val filteredEntries = remember(recentEntries, pickerSearchQuery) {
+    recentEntries.filter { recentItemMatchesQuery(it, pickerSearchQuery) }
+  }
+  val filteredTotal = remember(filteredEntries) { recentSearchAmountTotal(filteredEntries) }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -2898,32 +3364,39 @@ private fun RecentNotificationsSheet(
         .padding(bottom = 24.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = "Recent notifications",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = tokens.textPrimary
-          )
-          Text(
-            text = "Last $WATCHTOWER_RECENT_PICKER_LIMIT across all apps · Create Rule or One-Time Action",
-            style = MaterialTheme.typography.bodySmall,
-            color = tokens.textSecondary
-          )
-        }
-        IconButton(onClick = onRefresh) {
-          Icon(
-            imageVector = Icons.Filled.Refresh,
-            contentDescription = "Sync notification shade",
-            tint = colorScheme.primary
-          )
-        }
+      Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+          text = "Recent notifications",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+          color = tokens.textPrimary
+        )
+        Text(
+          text = "Last $WATCHTOWER_RECENT_PICKER_LIMIT across all apps · Create Rule or One-Time Action",
+          style = MaterialTheme.typography.bodySmall,
+          color = tokens.textSecondary
+        )
       }
+
+      OutlinedTextField(
+        value = pickerSearchQuery,
+        onValueChange = { pickerSearchQuery = it },
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("watchtower_wizard_history_search"),
+        singleLine = true,
+        placeholder = { Text("Search app, title, body, or amount") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+      )
+      Text(
+        text = if (pickerSearchQuery.isBlank()) {
+          "${filteredEntries.size} saved"
+        } else {
+          "${filteredEntries.size} hits · $${String.format(Locale.US, "%.2f", filteredTotal)}"
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = tokens.textSecondary,
+      )
 
       if (recentEntries.isEmpty()) {
         Column(
@@ -2946,29 +3419,52 @@ private fun RecentNotificationsSheet(
             textAlign = TextAlign.Center
           )
         }
+      } else if (filteredEntries.isEmpty()) {
+        Text(
+          text = "No matching notifications",
+          style = MaterialTheme.typography.bodyMedium,
+          color = tokens.textSecondary,
+          modifier = Modifier.padding(vertical = 16.dp)
+        )
       } else {
+        val pickerRows = remember(filteredEntries) {
+          if (WATCHTOWER_DEMO_SEPARATOR_EVERY_N > 0) demoRecentHistoryRowsEveryN(filteredEntries)
+          else recentHistoryRows(filteredEntries)
+        }
         LazyColumn(
           modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = 440.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-          items(recentEntries, key = { it.id }) { item ->
-            val alreadyParked = stage1Enabled && WatchtowerStage1Helper.isItemParked(item, parkedItems)
-            val showNearMatch = WatchtowerStage1Helper.shouldOfferNearMatchPrompt(
-              item = item,
-              parkedItems = parkedItems,
-              enabled = stage1Enabled,
-            )
-            RecentNotificationCard(
-              item = item,
-              isAlreadyParked = alreadyParked,
-              showNearMatchPrompt = showNearMatch,
-              onCreateRule = { onCreateRule(item) },
-              onOneTimeAction = { onOneTimeAction(item) },
-              onParkNearMatch = { onParkNearMatch(item) },
-              onDismissNearMatch = { onDismissNearMatch(item.id) },
-            )
+          pickerRows.forEach { row ->
+            when {
+              row.month != null -> item(key = "picker_month_${row.month}") {
+                WatchtowerMonthBanner(row.month)
+              }
+              row.day != null -> item(key = "picker_day_${row.day}") {
+                WatchtowerDayBanner(row.day)
+              }
+              row.item != null -> item(key = row.item.id) {
+                val item = row.item
+                val alreadyParked = stage1Enabled && WatchtowerStage1Helper.isItemParked(item, parkedItems)
+                val showNearMatch = WatchtowerStage1Helper.shouldOfferNearMatchPrompt(
+                  item = item,
+                  parkedItems = parkedItems,
+                  enabled = stage1Enabled,
+                )
+                RecentNotificationCard(
+                  item = item,
+                  isAlreadyParked = alreadyParked,
+                  showNearMatchPrompt = showNearMatch,
+                  collapsible = true,
+                  onCreateRule = { onCreateRule(item) },
+                  onOneTimeAction = { onOneTimeAction(item) },
+                  onParkNearMatch = { onParkNearMatch(item) },
+                  onDismissNearMatch = { onDismissNearMatch(item.id) },
+                )
+              }
+            }
           }
         }
       }
@@ -2981,6 +3477,7 @@ private fun RecentNotificationCard(
   item: RecentNotificationItem,
   isAlreadyParked: Boolean,
   showNearMatchPrompt: Boolean,
+  collapsible: Boolean = false,
   onCreateRule: () -> Unit,
   onOneTimeAction: () -> Unit,
   onParkNearMatch: () -> Unit,
@@ -2995,21 +3492,60 @@ private fun RecentNotificationCard(
     Instant.ofEpochMilli(item.timestampMillis).atZone(ZoneId.systemDefault()).format(formatter)
   }
 
+  var expanded by remember(item.id) { mutableStateOf(!collapsible) }
+  val summary = listOf(item.title, item.body).filter { it.isNotBlank() }.joinToString(" — ")
+  val hasAmountPill = item.parsedAmount != null && item.parsedAmount > 0.0
+  val statusBg = when {
+    item.ruleHandled -> lerp(tokens.cardColor, colorScheme.primary, 0.22f)
+    isAlreadyParked -> tokens.statusAmberBg
+    else -> null
+  }
+  val statusAccent = when {
+    item.ruleHandled -> colorScheme.primary
+    isAlreadyParked -> tokens.statusAmber
+    else -> null
+  }
+  val rowFill = watchtowerPillRowFill(
+    cardColor = tokens.cardColor,
+    amountBg = tokens.statusGreenBg,
+    hasAmountPill = hasAmountPill,
+    statusBg = statusBg,
+  )
+  val rowAccent = watchtowerPillRowAccent(
+    amountAccent = tokens.statusGreen,
+    hasAmountPill = hasAmountPill,
+    statusAccent = statusAccent,
+  )
+
   Surface(
-    modifier = Modifier.fillMaxWidth(),
+    modifier = Modifier
+      .fillMaxWidth()
+      .then(
+        if (collapsible) {
+          Modifier
+            .clickable { expanded = !expanded }
+            .testTag("watchtower_recent_row_${item.id}")
+        } else {
+          Modifier
+        }
+      ),
     shape = tokens.cardShape,
-    color = tokens.cardColor,
-    border = tokens.cardBorder()
+    color = rowFill,
+    border = if (rowAccent != null) {
+      BorderStroke(tokens.cardBorderWidth.coerceAtLeast(1.dp), rowAccent.copy(alpha = 0.42f))
+    } else {
+      tokens.cardBorder()
+    }
   ) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 14.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp)
+        .padding(horizontal = 14.dp, vertical = if (expanded) 12.dp else 8.dp),
+      verticalArrangement = Arrangement.spacedBy(if (expanded) 10.dp else 4.dp)
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
       ) {
         if (icon != null) {
@@ -3017,13 +3553,13 @@ private fun RecentNotificationCard(
             bitmap = icon,
             contentDescription = null,
             modifier = Modifier
-              .size(34.dp)
+              .size(if (expanded) 34.dp else 24.dp)
               .clip(tokens.smallShape)
           )
         } else {
           Box(
             modifier = Modifier
-              .size(34.dp)
+              .size(if (expanded) 34.dp else 24.dp)
               .clip(CircleShape)
               .background(colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center
@@ -3032,7 +3568,7 @@ private fun RecentNotificationCard(
               imageVector = Icons.Filled.NotificationsActive,
               contentDescription = null,
               tint = tokens.textSecondary,
-              modifier = Modifier.size(18.dp)
+              modifier = Modifier.size(if (expanded) 18.dp else 14.dp)
             )
           }
         }
@@ -3103,26 +3639,36 @@ private fun RecentNotificationCard(
                   }
                 }
               }
+              if (collapsible) {
+                Icon(
+                  imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                  contentDescription = if (expanded) "Collapse" else "Expand",
+                  tint = tokens.textSecondary,
+                  modifier = Modifier.size(18.dp)
+                )
+              }
             }
           }
-          if (item.title.isNotBlank() || item.body.isNotBlank()) {
+          if (summary.isNotBlank()) {
             Text(
-              text = listOf(item.title, item.body).filter { it.isNotBlank() }.joinToString(" — "),
+              text = summary,
               style = MaterialTheme.typography.bodySmall,
               color = tokens.textSecondary,
-              maxLines = 2,
+              maxLines = if (expanded) 4 else 1,
               overflow = TextOverflow.Ellipsis
             )
           }
-          Text(
-            text = timeText,
-            style = MaterialTheme.typography.labelSmall,
-            color = tokens.textSecondary.copy(alpha = 0.7f)
-          )
+          if (expanded) {
+            Text(
+              text = timeText,
+              style = MaterialTheme.typography.labelSmall,
+              color = tokens.textSecondary.copy(alpha = 0.7f)
+            )
+          }
         }
       }
 
-      if (showNearMatchPrompt) {
+      if (expanded && showNearMatchPrompt) {
         Surface(
           modifier = Modifier.fillMaxWidth(),
           shape = tokens.smallShape,
@@ -3165,7 +3711,7 @@ private fun RecentNotificationCard(
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
               ) {
                 Text(
-                  text = "Not now",
+                  text = "Remove",
                   style = MaterialTheme.typography.labelSmall,
                   color = tokens.textSecondary
                 )
@@ -3175,12 +3721,13 @@ private fun RecentNotificationCard(
         }
       }
 
-      HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
-
-      WatchtowerUnifiedHistoryActionsRow(
-        onCreateRule = onCreateRule,
-        onOneTimeAction = onOneTimeAction,
-      )
+      if (expanded) {
+        HorizontalDivider(color = tokens.dividerColor, thickness = 0.5.dp)
+        WatchtowerUnifiedHistoryActionsRow(
+          onCreateRule = onCreateRule,
+          onOneTimeAction = onOneTimeAction,
+        )
+      }
     }
   }
 }

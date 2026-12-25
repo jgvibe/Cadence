@@ -16,6 +16,7 @@
 .env
 debug.keystore
 .android-preview/
+reports/
 
 build/
 .gradle/

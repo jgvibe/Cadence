@@ -1067,9 +1067,15 @@ fun RecurringWizardOverlay(
             }
           }
 
-          WizardLairArt(
-            modifier = Modifier.padding(top = 20.dp, bottom = 4.dp),
-          )
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            WizardLairArt(
+              modifier = Modifier.padding(top = 20.dp),
+            )
+            Spacer(modifier = Modifier.height(96.dp))
+          }
         }
       }
 

@@ -1,6 +1,8 @@
 package com.example
 
 import com.example.domain.SettingsManager
+import com.example.domain.WatchtowerCategorizationResult
+import com.example.domain.WatchtowerEvaluationResult
 import com.example.domain.WatchtowerMatchStage
 import com.example.domain.WatchtowerRuleEngine
 import com.example.model.Account
@@ -9,7 +11,9 @@ import com.example.model.AppSettings
 import com.example.model.BudgetData
 import com.example.model.NotificationActionType
 import com.example.model.NotificationRule
+import com.example.model.RecentNotificationItem
 import com.example.model.TransactionType
+import com.example.model.WatchtowerHistoryEntry
 import com.example.model.WatchtowerOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -349,5 +353,206 @@ class WatchtowerRuleEngineTest {
     assertNotNull(staleGuarded.targetAccountId)
     assertTrue(data.accounts.any { it.id == staleGuarded.targetAccountId })
     assertEquals("cat_wants_online_shopping", staleGuarded.targetCategoryId)
+  }
+
+  @Test
+  fun autoLogOverdraft_parksExpenseToInboxWithoutWritingTransaction() {
+    val lowBalance = sampleBudgetData(
+      rules = listOf(
+        NotificationRule(
+          id = "r_expense",
+          enabled = true,
+          requireDollarAmount = true,
+          actionType = NotificationActionType.EXPENSE,
+          defaultAccountId = "acc_needs",
+        ),
+      ),
+    ).let { data ->
+      data.copy(
+        accounts = data.accounts.map { account ->
+          if (account.id == "acc_needs") {
+            account.copy(currentBalanceCents = 500L, startOfMonthBalanceCents = 500L, monthInflowCents = 500L)
+          } else {
+            account
+          }
+        },
+      )
+    }
+
+    val (after, result) = WatchtowerRuleEngine.applyNotification(
+      lowBalance,
+      "com.bank",
+      "Bank",
+      "Card Alert",
+      "You spent $12.34 at Loblaws",
+      1_700_000_000_000L,
+    )
+
+    assertEquals(WatchtowerOutcome.INBOX, result.outcome)
+    assertTrue(after.transactions.isEmpty())
+    assertEquals(500L, after.accounts.first { it.id == "acc_needs" }.currentBalanceCents)
+    assertEquals(1, after.caughtNotifications.size)
+    assertEquals("r_expense", after.caughtNotifications.single().ruleId)
+    assertEquals(WatchtowerOutcome.INBOX, after.watchtowerHistory.single().outcome)
+    assertFalse(after.caughtNotifications.single().handled)
+  }
+
+  @Test
+  fun autoLogInvalidAmount_parksExpenseToInboxWithoutWritingTransaction() {
+    val rule = NotificationRule(
+      id = "r_expense",
+      enabled = true,
+      requireDollarAmount = true,
+      actionType = NotificationActionType.EXPENSE,
+      defaultAccountId = "acc_needs",
+    )
+    val history = WatchtowerHistoryEntry(
+      id = "hist_invalid_amount",
+      packageName = "com.bank",
+      appLabel = "Bank",
+      title = "Card Alert",
+      body = "You spent $12.34 at Loblaws",
+      timestampMillis = 1_700_000_000_000L,
+      matchedRuleId = rule.id,
+      outcome = WatchtowerOutcome.EXPENSE,
+      parsedAmount = 12.34,
+    )
+    val data = sampleBudgetData(rules = listOf(rule)).copy(watchtowerHistory = listOf(history))
+    val categorization = WatchtowerCategorizationResult(
+      parsedAmount = 12.34,
+      amountCents = 1_234L,
+      transactionType = TransactionType.EXPENSE,
+      inferredActionType = NotificationActionType.EXPENSE,
+      normalizedMerchantOrSender = "Loblaws",
+      targetAccountId = "missing_account",
+      targetCategoryId = "cat_needs_groceries",
+    )
+
+    val (after, result) = WatchtowerRuleEngine.applyMatchedAutoLog(
+      data = data,
+      rule = rule,
+      result = WatchtowerEvaluationResult(rule, 12.34, WatchtowerOutcome.EXPENSE),
+      packageName = "com.bank",
+      appLabel = "Bank",
+      title = "Card Alert",
+      body = "You spent $12.34 at Loblaws",
+      categorization = categorization,
+      timestampMillis = 1_700_000_000_000L,
+      transactionType = TransactionType.EXPENSE,
+    )
+
+    assertEquals(WatchtowerOutcome.INBOX, result.outcome)
+    assertTrue(after.transactions.isEmpty())
+    assertEquals(1, after.caughtNotifications.size)
+    assertEquals("r_expense", after.caughtNotifications.single().ruleId)
+    assertEquals(WatchtowerOutcome.INBOX, after.watchtowerHistory.single().outcome)
+    assertFalse(after.caughtNotifications.single().handled)
+  }
+
+  @Test
+  fun autoLogInvalidTransferAccounts_parksToInboxWithoutWritingTransaction() {
+    val rule = NotificationRule(
+      id = "r_transfer",
+      enabled = true,
+      requireDollarAmount = true,
+      actionType = NotificationActionType.EXPENSE,
+      defaultAccountId = "acc_needs",
+    )
+    val history = WatchtowerHistoryEntry(
+      id = "hist_invalid_transfer",
+      packageName = "com.bank",
+      appLabel = "Bank",
+      title = "Transfer Alert",
+      body = "Moved $20.00",
+      timestampMillis = 1_700_000_000_000L,
+      matchedRuleId = rule.id,
+      outcome = WatchtowerOutcome.EXPENSE,
+      parsedAmount = 20.00,
+    )
+    val data = sampleBudgetData(rules = listOf(rule)).copy(watchtowerHistory = listOf(history))
+    val categorization = WatchtowerCategorizationResult(
+      parsedAmount = 20.00,
+      amountCents = 2_000L,
+      transactionType = TransactionType.TRANSFER,
+      inferredActionType = NotificationActionType.EXPENSE,
+      normalizedMerchantOrSender = "Transfer",
+      targetAccountId = "acc_needs",
+      targetCategoryId = null,
+    )
+
+    val (after, result) = WatchtowerRuleEngine.applyMatchedAutoLog(
+      data = data,
+      rule = rule,
+      result = WatchtowerEvaluationResult(rule, 20.00, WatchtowerOutcome.EXPENSE),
+      packageName = "com.bank",
+      appLabel = "Bank",
+      title = "Transfer Alert",
+      body = "Moved $20.00",
+      categorization = categorization,
+      timestampMillis = 1_700_000_000_000L,
+      transactionType = TransactionType.TRANSFER,
+      toAccountId = null,
+    )
+
+    assertEquals(WatchtowerOutcome.INBOX, result.outcome)
+    assertTrue(after.transactions.isEmpty())
+    assertEquals(1, after.caughtNotifications.size)
+    assertEquals(WatchtowerOutcome.INBOX, after.watchtowerHistory.single().outcome)
+    assertFalse(after.caughtNotifications.single().handled)
+  }
+
+  @Test
+  fun savedRuleReplay_matchesUnhandledHistoryAndLogsOnOriginalTimestamp() {
+    val rule = NotificationRule(
+      id = "rule_himmel",
+      enabled = true,
+      packageNames = listOf("com.simplii.mobile"),
+      containsFilters = listOf("himmel"),
+      requireDollarAmount = true,
+      actionType = NotificationActionType.EXPENSE,
+      defaultAccountId = "acc_needs",
+    )
+    val older = RecentNotificationItem(
+      id = "recent_old",
+      packageName = "com.simplii.mobile",
+      appLabel = "Simplii",
+      title = "Purchase",
+      body = "You spent $8.40 at Himmel",
+      timestampMillis = 1_700_000_000_000L,
+      parsedAmount = 8.40,
+    )
+    val newer = older.copy(
+      id = "recent_new",
+      body = "You spent $11.10 at Himmel",
+      timestampMillis = 1_700_086_400_000L,
+      parsedAmount = 11.10,
+    )
+    val alreadyHandled = older.copy(
+      id = "recent_done",
+      body = "You spent $3.00 at Himmel",
+      parsedAmount = 3.00,
+      ruleHandled = true,
+    )
+    val skipped = older.copy(
+      id = "recent_other",
+      body = "You spent $9.00 at Metro",
+      parsedAmount = 9.00,
+    )
+    val preview = WatchtowerRuleEngine.replayPreview(
+      rule = rule,
+      items = listOf(newer, alreadyHandled, skipped, older),
+    )
+    assertEquals(2, preview.matchCount)
+    assertEquals(1950L, preview.totalAmountCents)
+    assertEquals(listOf("recent_old", "recent_new"), preview.itemIds)
+
+    var data = sampleBudgetData(rules = listOf(rule))
+    data = WatchtowerRuleEngine.applySavedRuleToRecentItem(data, rule, older).first
+    data = WatchtowerRuleEngine.applySavedRuleToRecentItem(data, rule, newer).first
+    assertEquals(2, data.transactions.size)
+    assertEquals(840L, data.transactions[0].amountCents)
+    assertEquals(1_700_000_000_000L, data.transactions[0].timestampEpochMillis)
+    assertEquals(1110L, data.transactions[1].amountCents)
+    assertEquals(1_700_086_400_000L, data.transactions[1].timestampEpochMillis)
   }
 }

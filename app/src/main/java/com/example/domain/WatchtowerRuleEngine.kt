@@ -16,6 +16,7 @@ import com.example.model.RecentNotificationItem
 import com.example.model.TransactionType
 import com.example.model.WatchtowerHistoryEntry
 import com.example.model.WatchtowerOutcome
+import com.example.model.WatchtowerRuleReplayPreview
 import com.example.util.WizardWatchFormatter
 import java.io.File
 import java.time.Instant
@@ -354,22 +355,6 @@ object WatchtowerRuleEngine {
     preParsedAmount = parsedAmount,
     hasPreParsedAmount = true,
   ) == WatchtowerMatchStage.MATCHED
-
-  fun evaluate(
-    rules: List<NotificationRule>,
-    packageName: String,
-    title: String,
-    body: String,
-  ): WatchtowerEvaluationResult {
-    val parsedAmount = CadenceNotificationListenerService.extractParsedAmount("$title $body")
-    return evaluateWithParsedAmount(
-      rules = rules,
-      packageName = packageName,
-      title = title,
-      body = body,
-      parsedAmount = parsedAmount,
-    )
-  }
 
   internal fun evaluateWithParsedAmount(
     rules: List<NotificationRule>,
@@ -745,6 +730,124 @@ object WatchtowerRuleEngine {
       body = body,
       parsedAmount = parsedAmount,
     )
+    return applyEvaluatedRule(
+      data = data,
+      result = result,
+      packageName = packageName,
+      appLabel = appLabel,
+      title = title,
+      body = body,
+      timestampMillis = timestampMillis,
+    )
+  }
+
+  fun unhandledRecentMatches(
+    rule: NotificationRule,
+    items: List<RecentNotificationItem>,
+  ): List<RecentNotificationItem> {
+    if (!rule.enabled) return emptyList()
+    return items
+      .filter { item ->
+        !item.ruleHandled &&
+          matchesWithParsedAmount(
+            rule = rule,
+            packageName = item.packageName,
+            title = item.title,
+            body = item.body,
+            parsedAmount = item.parsedAmount,
+          )
+      }
+      .sortedBy { it.timestampMillis }
+  }
+
+  fun replayPreview(
+    rule: NotificationRule,
+    items: List<RecentNotificationItem>,
+  ): WatchtowerRuleReplayPreview {
+    val matches = unhandledRecentMatches(rule, items)
+    val totalCents = matches.sumOf { item ->
+      val amount = item.parsedAmount
+      if (amount != null && amount.isFinite() && amount > 0.0) {
+        kotlin.math.round(amount * 100.0).toLong()
+      } else {
+        0L
+      }
+    }
+    return WatchtowerRuleReplayPreview(
+      ruleId = rule.id,
+      matchCount = matches.size,
+      totalAmountCents = totalCents,
+      itemIds = matches.map { it.id },
+    )
+  }
+
+  fun applySavedRuleToRecentItem(
+    data: BudgetData,
+    rule: NotificationRule,
+    item: RecentNotificationItem,
+  ): Pair<BudgetData, WatchtowerEvaluationResult> {
+    val parsedAmount = item.parsedAmount
+      ?: CadenceNotificationListenerService.extractParsedAmount("${item.title} ${item.body}")
+    val matched = matchesWithParsedAmount(
+      rule = rule,
+      packageName = item.packageName,
+      title = item.title,
+      body = item.body,
+      parsedAmount = parsedAmount,
+    )
+    val outcome = if (!rule.enabled || !matched) {
+      WatchtowerOutcome.SKIPPED
+    } else {
+      when (rule.actionType) {
+        NotificationActionType.EXPENSE -> WatchtowerOutcome.EXPENSE
+        NotificationActionType.INCOME -> WatchtowerOutcome.INCOME
+        NotificationActionType.INBOX,
+        NotificationActionType.DMZ_TALLY,
+        NotificationActionType.WIZARD_BILL -> WatchtowerOutcome.INBOX
+        NotificationActionType.IGNORE -> WatchtowerOutcome.IGNORED
+      }
+    }
+    val result = WatchtowerEvaluationResult(
+      matchedRule = if (matched && rule.enabled) rule else null,
+      parsedAmount = parsedAmount,
+      outcome = outcome,
+    )
+    val applied = applyEvaluatedRule(
+      data = data,
+      result = result,
+      packageName = item.packageName,
+      appLabel = item.appLabel,
+      title = item.title,
+      body = item.body,
+      timestampMillis = item.timestampMillis,
+    )
+    val clearedParked = applied.first.copy(
+      caughtNotifications = applied.first.caughtNotifications.filterNot { caught ->
+        caught.isStage1Parked &&
+          !caught.handled &&
+          RecentNotificationStore.contentSignature(
+            caught.packageName,
+            caught.rawTitle,
+            caught.rawBody,
+          ) == RecentNotificationStore.contentSignature(
+            item.packageName,
+            item.title,
+            item.body,
+          )
+      },
+    )
+    return Pair(clearedParked, applied.second)
+  }
+
+  private fun applyEvaluatedRule(
+    data: BudgetData,
+    result: WatchtowerEvaluationResult,
+    packageName: String,
+    appLabel: String,
+    title: String,
+    body: String,
+    timestampMillis: Long,
+  ): Pair<BudgetData, WatchtowerEvaluationResult> {
     val rule = result.matchedRule
 
     val historyEntry = WatchtowerHistoryEntry(
@@ -781,69 +884,29 @@ object WatchtowerRuleEngine {
       preferredCategoryId = rule.defaultCategoryId,
     )
 
-    val amountCents = categorization.amountCents
-    val targetAccountId = categorization.targetAccountId
+    var evaluationResult = result
 
     when (result.outcome) {
-      WatchtowerOutcome.EXPENSE -> {
-        if (amountCents > 0L && targetAccountId != null) {
-          val date = Instant.ofEpochMilli(timestampMillis).atZone(ZoneId.systemDefault()).toLocalDate()
-          val saveResult = BudgetEntryRules.applyTransaction(
-            data = updatedData,
-            type = TransactionType.EXPENSE,
-            amountCents = amountCents,
-            accountId = targetAccountId,
-            toAccountId = null,
-            categoryId = categorization.targetCategoryId,
-            timestampEpochMillis = timestampMillis,
-            note = categorization.normalizedMerchantOrSender,
-            today = date,
-          )
-          if (saveResult is SaveTransactionResult.Success) {
-            updatedData = saveResult.updatedData
-          }
-        } else {
-          updatedData = appendCaughtNotification(
-            data = updatedData,
-            rule = rule,
-            packageName = packageName,
-            appLabel = appLabel,
-            title = title,
-            body = body,
-            categorization = categorization,
-            timestampMillis = timestampMillis,
-          )
-        }
-      }
+      WatchtowerOutcome.EXPENSE,
       WatchtowerOutcome.INCOME -> {
-        if (amountCents > 0L && targetAccountId != null) {
-          val date = Instant.ofEpochMilli(timestampMillis).atZone(ZoneId.systemDefault()).toLocalDate()
-          val saveResult = BudgetEntryRules.applyTransaction(
-            data = updatedData,
-            type = TransactionType.INCOME,
-            amountCents = amountCents,
-            accountId = targetAccountId,
-            toAccountId = null,
-            categoryId = categorization.targetCategoryId,
-            timestampEpochMillis = timestampMillis,
-            note = categorization.normalizedMerchantOrSender,
-            today = date,
-          )
-          if (saveResult is SaveTransactionResult.Success) {
-            updatedData = saveResult.updatedData
-          }
-        } else {
-          updatedData = appendCaughtNotification(
-            data = updatedData,
-            rule = rule,
-            packageName = packageName,
-            appLabel = appLabel,
-            title = title,
-            body = body,
-            categorization = categorization,
-            timestampMillis = timestampMillis,
-          )
-        }
+        val applied = applyMatchedAutoLog(
+          data = updatedData,
+          rule = rule,
+          result = result,
+          packageName = packageName,
+          appLabel = appLabel,
+          title = title,
+          body = body,
+          categorization = categorization,
+          timestampMillis = timestampMillis,
+          transactionType = if (result.outcome == WatchtowerOutcome.EXPENSE) {
+            TransactionType.EXPENSE
+          } else {
+            TransactionType.INCOME
+          },
+        )
+        updatedData = applied.first
+        evaluationResult = applied.second
       }
       WatchtowerOutcome.INBOX -> {
         updatedData = appendCaughtNotification(
@@ -861,12 +924,100 @@ object WatchtowerRuleEngine {
       WatchtowerOutcome.SKIPPED -> Unit
     }
 
-    return Pair(updatedData, result)
+    return Pair(updatedData, evaluationResult)
+  }
+
+  internal fun applyMatchedAutoLog(
+    data: BudgetData,
+    rule: NotificationRule,
+    result: WatchtowerEvaluationResult,
+    packageName: String,
+    appLabel: String,
+    title: String,
+    body: String,
+    categorization: WatchtowerCategorizationResult,
+    timestampMillis: Long,
+    transactionType: TransactionType,
+    toAccountId: String? = null,
+  ): Pair<BudgetData, WatchtowerEvaluationResult> {
+    val amountCents = categorization.amountCents
+    val targetAccountId = categorization.targetAccountId
+    if (amountCents <= 0L || targetAccountId == null) {
+      return Pair(
+        appendCaughtNotification(
+          data = data,
+          rule = rule,
+          packageName = packageName,
+          appLabel = appLabel,
+          title = title,
+          body = body,
+          categorization = categorization,
+          timestampMillis = timestampMillis,
+        ),
+        result,
+      )
+    }
+
+    val date = Instant.ofEpochMilli(timestampMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+    val saveResult = BudgetEntryRules.applyTransaction(
+      data = data,
+      type = transactionType,
+      amountCents = amountCents,
+      accountId = targetAccountId,
+      toAccountId = toAccountId,
+      categoryId = categorization.targetCategoryId,
+      timestampEpochMillis = timestampMillis,
+      note = categorization.normalizedMerchantOrSender,
+      today = date,
+    )
+    return when (saveResult) {
+      is SaveTransactionResult.Success -> Pair(saveResult.updatedData, result)
+      is SaveTransactionResult.OverdraftBlocked,
+      SaveTransactionResult.InvalidAmount,
+      SaveTransactionResult.InvalidTransferAccounts -> Pair(
+        parkFailedAutoLogToInbox(
+          data = data,
+          rule = rule,
+          packageName = packageName,
+          appLabel = appLabel,
+          title = title,
+          body = body,
+          categorization = categorization,
+          timestampMillis = timestampMillis,
+        ),
+        result.copy(outcome = WatchtowerOutcome.INBOX),
+      )
+    }
+  }
+
+  private fun parkFailedAutoLogToInbox(
+    data: BudgetData,
+    rule: NotificationRule,
+    packageName: String,
+    appLabel: String,
+    title: String,
+    body: String,
+    categorization: WatchtowerCategorizationResult,
+    timestampMillis: Long,
+  ): BudgetData {
+    val historyWithInboxOutcome = data.watchtowerHistory.mapIndexed { index, entry ->
+      if (index == 0) entry.copy(outcome = WatchtowerOutcome.INBOX) else entry
+    }
+    return appendCaughtNotification(
+      data = data.copy(watchtowerHistory = historyWithInboxOutcome),
+      rule = rule,
+      packageName = packageName,
+      appLabel = appLabel,
+      title = title,
+      body = body,
+      categorization = categorization,
+      timestampMillis = timestampMillis,
+    )
   }
 
   /**
    * Executes the strict rule-first Watchtower listener pipeline on an incoming notification:
-   * 1. Extracts amount once and evaluates active Watchtower rules FIRST (independent of 25-item cap).
+   * 1. Extracts amount once and evaluates active Watchtower rules FIRST (independent of Recent History cap).
    * 2. If any active rule matches, marks the notification `ruleHandled = true` and immediately
    *    short-circuits so Stage-1 auto-parking and near-match prompts never run or double-dip.
    * 3. Only when no active rule matches, delegates to [WatchtowerStage1Helper] to auto-park strong
@@ -925,8 +1076,8 @@ object WatchtowerRuleEngine {
       )
     }
 
-    val latestData = repository.loadSync()
-    if (!latestData.settings.masterNotificationToggle) {
+    val gatedData = repository.loadSync()
+    if (!gatedData.settings.masterNotificationToggle) {
       val snapshot = recordRecent(ruleHandled = false)
       return WatchtowerListenerPipelineResult(
         ruleHandled = false,
@@ -958,129 +1109,133 @@ object WatchtowerRuleEngine {
       )
     }
 
-    // 1. STRICT RULE-FIRST GATE: Evaluate active Watchtower rules first and short-circuit on match
-    val (afterRulesData, result) = applyNotificationWithParsedAmount(
-      data = latestData,
-      packageName = packageName,
-      appLabel = appLabel,
-      title = title,
-      body = trimmedBody,
-      timestampMillis = messageTimestampMillis,
-      parsedAmount = parsedAmount,
-    )
-
-    val matchedRule = result.matchedRule
-    if (matchedRule != null) {
-      // Ensure any previously parked Stage-1 item with the identical signature is also reconciled
-      // so a notification never simultaneously lives as rule-handled and Stage-1 parked.
-      val incomingSig = RecentNotificationStore.contentSignature(packageName, title, trimmedBody)
-      val cleanedCaught = afterRulesData.caughtNotifications.filterNot { existing ->
-        existing.isStage1Parked &&
-          !existing.handled &&
-          RecentNotificationStore.contentSignature(existing.packageName, existing.rawTitle, existing.rawBody) == incomingSig
-      }
-      val reconciledData = if (cleanedCaught.size != afterRulesData.caughtNotifications.size) {
-        afterRulesData.copy(caughtNotifications = cleanedCaught)
-      } else {
-        afterRulesData
+    var pipelineResult: WatchtowerListenerPipelineResult? = null
+    var budgetSaved = false
+    repository.mutateSync { latestData ->
+      if (!latestData.settings.masterNotificationToggle) {
+        pipelineResult = WatchtowerListenerPipelineResult(
+          ruleHandled = false,
+          skippedByGate = true,
+        )
+        return@mutateSync latestData
       }
 
-      repository.saveSync(reconciledData)
-      onBudgetDataSaved?.invoke()
-      val inboxAlert = if (result.outcome == WatchtowerOutcome.INBOX) {
-        reconciledData.caughtNotifications.lastOrNull {
-          !it.isStage1Parked && it.ruleId == matchedRule.id && !it.handled
+      // 1. STRICT RULE-FIRST GATE: Evaluate active Watchtower rules first and short-circuit on match
+      val (afterRulesData, result) = applyNotificationWithParsedAmount(
+        data = latestData,
+        packageName = packageName,
+        appLabel = appLabel,
+        title = title,
+        body = trimmedBody,
+        timestampMillis = messageTimestampMillis,
+        parsedAmount = parsedAmount,
+      )
+
+      val matchedRule = result.matchedRule
+      if (matchedRule != null) {
+        // Ensure any previously parked Stage-1 item with the identical signature is also reconciled
+        // so a notification never simultaneously lives as rule-handled and Stage-1 parked.
+        val incomingSig = RecentNotificationStore.contentSignature(packageName, title, trimmedBody)
+        val cleanedCaught = afterRulesData.caughtNotifications.filterNot { existing ->
+          existing.isStage1Parked &&
+            !existing.handled &&
+            RecentNotificationStore.contentSignature(existing.packageName, existing.rawTitle, existing.rawBody) == incomingSig
         }
-      } else {
-        null
-      }
-      val snapshot = recordRecent(
-        ruleHandled = true,
-        matchedRuleId = matchedRule.id,
-        nearMatchCandidate = false,
-      )
-      return WatchtowerListenerPipelineResult(
-        ruleHandled = true,
-        matchedRuleId = matchedRule.id,
-        outcome = result.outcome,
-        stage1Signal = Stage1FinanceSignal.NONE,
-        autoParkedItem = null,
-        inboxAlertItem = inboxAlert,
-        recentSnapshot = snapshot,
-      )
-    }
-
-    // 2. STAGE-1 ISOLATED HELPER: Only reached when no active Watchtower rule matched
-    val stage1 = WatchtowerStage1Helper.evaluateUnhandled(
-      packageName = packageName,
-      appLabel = appLabel,
-      title = title,
-      body = trimmedBody,
-      parsedAmount = parsedAmount,
-      hasPreParsedAmount = true,
-      enabled = stage1Enabled,
-    )
-
-    return when (stage1.signal) {
-      Stage1FinanceSignal.STRONG_AUTO_PARK -> {
-        val parked = WatchtowerStage1Helper.buildParkedNotification(
-          data = latestData,
-          packageName = packageName,
-          appLabel = appLabel,
-          title = title,
-          body = trimmedBody,
-          parsedAmount = parsedAmount,
-          timestampMillis = messageTimestampMillis,
-          origin = CaughtNotificationOrigin.STAGE1_AUTO_PARK,
-          parkReason = stage1.reason,
-          preEvaluatedAction = stage1.suggestedAction,
-          hasPreParsedAmount = true,
-        )
-        val updatedCaught = WatchtowerStage1Helper.upsertParkedNotification(
-          existingList = latestData.caughtNotifications,
-          incoming = parked,
-        )
-        repository.saveSync(latestData.copy(caughtNotifications = updatedCaught))
-        onBudgetDataSaved?.invoke()
-        val snapshot = recordRecent(
-          ruleHandled = false,
-          nearMatchCandidate = false,
-        )
-        WatchtowerListenerPipelineResult(
-          ruleHandled = false,
-          outcome = WatchtowerOutcome.SKIPPED,
-          stage1Signal = Stage1FinanceSignal.STRONG_AUTO_PARK,
-          autoParkedItem = parked,
-          recentSnapshot = snapshot,
-        )
-      }
-
-      Stage1FinanceSignal.NEAR_MATCH_PROMPT -> {
-        val snapshot = recordRecent(
-          ruleHandled = false,
-          nearMatchCandidate = true,
-        )
-        WatchtowerListenerPipelineResult(
-          ruleHandled = false,
-          outcome = WatchtowerOutcome.SKIPPED,
-          stage1Signal = Stage1FinanceSignal.NEAR_MATCH_PROMPT,
-          recentSnapshot = snapshot,
-        )
-      }
-
-      Stage1FinanceSignal.NONE -> {
-        val snapshot = recordRecent(
-          ruleHandled = false,
-          nearMatchCandidate = false,
-        )
-        WatchtowerListenerPipelineResult(
-          ruleHandled = false,
-          outcome = WatchtowerOutcome.SKIPPED,
+        val reconciledData = if (cleanedCaught.size != afterRulesData.caughtNotifications.size) {
+          afterRulesData.copy(caughtNotifications = cleanedCaught)
+        } else {
+          afterRulesData
+        }
+        val inboxAlert = if (result.outcome == WatchtowerOutcome.INBOX) {
+          reconciledData.caughtNotifications.lastOrNull {
+            !it.isStage1Parked && it.ruleId == matchedRule.id && !it.handled
+          }
+        } else {
+          null
+        }
+        budgetSaved = true
+        pipelineResult = WatchtowerListenerPipelineResult(
+          ruleHandled = true,
+          matchedRuleId = matchedRule.id,
+          outcome = result.outcome,
           stage1Signal = Stage1FinanceSignal.NONE,
-          recentSnapshot = snapshot,
+          autoParkedItem = null,
+          inboxAlertItem = inboxAlert,
         )
+        return@mutateSync reconciledData
+      }
+
+      // 2. STAGE-1 ISOLATED HELPER: Only reached when no active Watchtower rule matched
+      val stage1 = WatchtowerStage1Helper.evaluateUnhandled(
+        packageName = packageName,
+        appLabel = appLabel,
+        title = title,
+        body = trimmedBody,
+        parsedAmount = parsedAmount,
+        hasPreParsedAmount = true,
+        enabled = stage1Enabled,
+      )
+
+      when (stage1.signal) {
+        Stage1FinanceSignal.STRONG_AUTO_PARK -> {
+          val parked = WatchtowerStage1Helper.buildParkedNotification(
+            data = latestData,
+            packageName = packageName,
+            appLabel = appLabel,
+            title = title,
+            body = trimmedBody,
+            parsedAmount = parsedAmount,
+            timestampMillis = messageTimestampMillis,
+            origin = CaughtNotificationOrigin.STAGE1_AUTO_PARK,
+            parkReason = stage1.reason,
+            preEvaluatedAction = stage1.suggestedAction,
+            hasPreParsedAmount = true,
+          )
+          val updatedCaught = WatchtowerStage1Helper.upsertParkedNotification(
+            existingList = latestData.caughtNotifications,
+            incoming = parked,
+          )
+          budgetSaved = true
+          pipelineResult = WatchtowerListenerPipelineResult(
+            ruleHandled = false,
+            outcome = WatchtowerOutcome.SKIPPED,
+            stage1Signal = Stage1FinanceSignal.STRONG_AUTO_PARK,
+            autoParkedItem = parked,
+          )
+          latestData.copy(caughtNotifications = updatedCaught)
+        }
+
+        Stage1FinanceSignal.NEAR_MATCH_PROMPT -> {
+          pipelineResult = WatchtowerListenerPipelineResult(
+            ruleHandled = false,
+            outcome = WatchtowerOutcome.SKIPPED,
+            stage1Signal = Stage1FinanceSignal.NEAR_MATCH_PROMPT,
+          )
+          latestData
+        }
+
+        Stage1FinanceSignal.NONE -> {
+          pipelineResult = WatchtowerListenerPipelineResult(
+            ruleHandled = false,
+            outcome = WatchtowerOutcome.SKIPPED,
+            stage1Signal = Stage1FinanceSignal.NONE,
+          )
+          latestData
+        }
       }
     }
+
+    if (budgetSaved) {
+      onBudgetDataSaved?.invoke()
+    }
+
+    val resolved = pipelineResult ?: WatchtowerListenerPipelineResult(ruleHandled = false)
+    val snapshot = recordRecent(
+      ruleHandled = resolved.ruleHandled,
+      matchedRuleId = resolved.matchedRuleId,
+      nearMatchCandidate = resolved.stage1Signal == Stage1FinanceSignal.NEAR_MATCH_PROMPT,
+    )
+    return resolved.copy(recentSnapshot = snapshot)
   }
 
   private fun appendCaughtNotification(

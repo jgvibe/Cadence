@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -91,12 +92,28 @@ class WatchtowerStage1AndHistoryTest {
   }
 
   @Test
-  fun rollingRecentHistory_evictsPast25_andPreservesFlagsAcrossDiskReloadAndShadeMerge() {
-    val tempDir = kotlin.io.path.createTempDirectory("watchtower_recent_25").toFile()
+  fun rollingRecentHistory_evictsPastCap_andPreservesFlagsAcrossDiskReloadAndShadeMerge() {
+    val tempDir = kotlin.io.path.createTempDirectory("watchtower_recent_cap").toFile()
     try {
-      assertEquals(25, RecentNotificationStore.MAX_RECENT_ITEMS)
+      val cap = RecentNotificationStore.MAX_RECENT_ITEMS
+      assertEquals(10_000, cap)
 
-      for (idx in 1..32) {
+      val seeded = (1..cap).map { idx ->
+        RecentNotificationItem(
+          id = "item_$idx",
+          notificationKey = "key_$idx",
+          packageName = "com.chat.app",
+          appLabel = "Chat",
+          title = "Contact $idx",
+          body = "Hello number $idx",
+          timestampMillis = idx * 1_000L,
+          ruleHandled = (idx == cap),
+          matchedRuleId = if (idx == cap) "rule_1" else null,
+          nearMatchCandidate = (idx == cap - 1),
+        )
+      }
+      RecentNotificationStore.replaceAllInDir(tempDir, seeded, publishToGlobalFlow = false)
+      for (idx in (cap + 1)..(cap + 7)) {
         RecentNotificationStore.recordLiveInDir(
           storageDir = tempDir,
           item = RecentNotificationItem(
@@ -107,27 +124,24 @@ class WatchtowerStage1AndHistoryTest {
             title = "Contact $idx",
             body = "Hello number $idx",
             timestampMillis = idx * 1_000L,
-            ruleHandled = (idx == 32),
-            matchedRuleId = if (idx == 32) "rule_1" else null,
-            nearMatchCandidate = (idx == 31),
           ),
           publishToGlobalFlow = false,
         )
       }
 
       val reloaded = RecentNotificationStore.loadFromDir(tempDir, publishToGlobalFlow = false)
-      assertEquals(25, reloaded.size)
-      assertEquals("item_32", reloaded.first().id)
+      assertEquals(cap, reloaded.size)
+      assertEquals("item_${cap + 7}", reloaded.first().id)
       assertEquals("item_8", reloaded.last().id)
       assertTrue(reloaded.none { it.id in listOf("item_1", "item_7") })
 
       // Verify persisted ruleHandled and nearMatchCandidate flags survive disk round-trip
-      val newest = reloaded.first { it.id == "item_32" }
-      assertTrue(newest.ruleHandled)
-      assertEquals("rule_1", newest.matchedRuleId)
-      assertFalse(newest.nearMatchCandidate)
+      val newestHandled = reloaded.first { it.id == "item_$cap" }
+      assertTrue(newestHandled.ruleHandled)
+      assertEquals("rule_1", newestHandled.matchedRuleId)
+      assertFalse(newestHandled.nearMatchCandidate)
 
-      val near = reloaded.first { it.id == "item_31" }
+      val near = reloaded.first { it.id == "item_${cap - 1}" }
       assertTrue(near.nearMatchCandidate)
       assertFalse(near.nearMatchDismissed)
 
@@ -137,35 +151,44 @@ class WatchtowerStage1AndHistoryTest {
         shadeItems = listOf(
           RecentNotificationItem(
             id = "shade_dup",
-            notificationKey = "key_32",
+            notificationKey = "key_$cap",
             packageName = "com.chat.app",
             appLabel = "Chat",
-            title = "Contact 32",
-            body = "Hello number 32",
-            timestampMillis = 32_000L,
+            title = "Contact $cap",
+            body = "Hello number $cap",
+            timestampMillis = cap * 1_000L,
             ruleHandled = false,
           ),
         ),
         publishToGlobalFlow = false,
       )
-      assertEquals(25, afterShadeMerge.size)
-      assertTrue(afterShadeMerge.first { it.title == "Contact 32" }.ruleHandled)
+      assertEquals(cap, afterShadeMerge.size)
+      assertTrue(afterShadeMerge.first { it.title == "Contact $cap" }.ruleHandled)
 
-      // Dismissing near-match prompt persists cleanly without removing item from rolling 25
+      // Dismissing near-match prompt persists cleanly without removing item from rolling history
       val afterDismiss = RecentNotificationStore.dismissNearMatchInDir(
         storageDir = tempDir,
-        itemId = "item_31",
+        itemId = "item_${cap - 1}",
         publishToGlobalFlow = false,
       )
-      assertEquals(25, afterDismiss.size)
-      assertTrue(afterDismiss.first { it.id == "item_31" }.nearMatchDismissed)
+      assertEquals(cap, afterDismiss.size)
+      assertTrue(afterDismiss.first { it.id == "item_${cap - 1}" }.nearMatchDismissed)
+
+      val afterHandled = RecentNotificationStore.markHandledInDir(
+        storageDir = tempDir,
+        itemId = "item_8",
+        matchedRuleId = "rule_catchup",
+        publishToGlobalFlow = false,
+      )
+      assertTrue(afterHandled.first { it.id == "item_8" }.ruleHandled)
+      assertEquals("rule_catchup", afterHandled.first { it.id == "item_8" }.matchedRuleId)
     } finally {
       tempDir.deleteRecursively()
     }
   }
 
   @Test
-  fun parkedQueue_isIsolatedFrom25ItemRollingEviction_andListenerKeepsEvaluatingPast25() {
+  fun parkedQueue_isIsolatedFromRollingEviction_andListenerKeepsEvaluatingPastCap() {
     val budgetDir = kotlin.io.path.createTempDirectory("watchtower_park_budget").toFile()
     val recentDir = kotlin.io.path.createTempDirectory("watchtower_park_recent").toFile()
     try {
@@ -228,28 +251,23 @@ class WatchtowerStage1AndHistoryTest {
       repo.saveSync(manuallyParkedData)
       assertEquals(2, repo.loadSync().activeParkedNotifications.size)
 
-      // 3. Flood 35 non-finance chat notifications so both early items are evicted from 25-item rolling store
-      for (i in 1..35) {
-        val ts = 10_000L + i * 1_000L
-        WatchtowerRuleEngine.processListenerNotification(
-          recentStorageDir = recentDir,
-          publishRecentToGlobalFlow = false,
-          repository = repo,
+      // 3. Fill Recent History past the cap so both early items are evicted from the rolling store
+      val cap = RecentNotificationStore.MAX_RECENT_ITEMS
+      val flood = (1..(cap + 10)).map { i ->
+        RecentNotificationItem(
+          id = "chat_$i",
           notificationKey = "k_chat_$i",
           packageName = "com.whatsapp",
           appLabel = "WhatsApp",
           title = "Friend",
           body = "Casual message number $i",
-          postTimeMillis = ts,
-          messageTimestampMillis = ts,
-          watermarkMillis = watermark,
-          cooldownMap = cooldown,
-          nowMillis = ts,
+          timestampMillis = 10_000L + i * 1_000L,
         )
       }
+      RecentNotificationStore.replaceAllInDir(recentDir, flood, publishToGlobalFlow = false)
 
       val rollingAfterFlood = RecentNotificationStore.loadFromDir(recentDir, publishToGlobalFlow = false)
-      assertEquals(25, rollingAfterFlood.size)
+      assertEquals(cap, rollingAfterFlood.size)
       assertTrue(rollingAfterFlood.none { it.packageName == "com.simplii.mobile" })
       assertTrue(rollingAfterFlood.none { it.packageName == "com.tangerine.clients" })
 
@@ -259,7 +277,7 @@ class WatchtowerStage1AndHistoryTest {
       assertTrue(parkedAfterFlood.any { it.rawBody.contains("$42.80") })
       assertTrue(parkedAfterFlood.any { it.rawTitle == "Statement Ready" })
 
-      // 4. Listener continues evaluating notification #38 past the 25-item history cap
+      // 4. Listener continues evaluating a later finance notification past the history cap
       val lateFinanceRes = WatchtowerRuleEngine.processListenerNotification(
         recentStorageDir = recentDir,
         publishRecentToGlobalFlow = false,
@@ -277,7 +295,7 @@ class WatchtowerStage1AndHistoryTest {
       )
       assertEquals(Stage1FinanceSignal.STRONG_AUTO_PARK, lateFinanceRes.stage1Signal)
       assertEquals(3, repo.loadSync().activeParkedNotifications.size)
-      assertEquals(25, RecentNotificationStore.loadFromDir(recentDir, publishToGlobalFlow = false).size)
+      assertEquals(RecentNotificationStore.MAX_RECENT_ITEMS, RecentNotificationStore.loadFromDir(recentDir, publishToGlobalFlow = false).size)
     } finally {
       budgetDir.deleteRecursively()
       recentDir.deleteRecursively()
@@ -557,13 +575,29 @@ class WatchtowerStage1AndHistoryTest {
       title = "Bakery Cafe",
       body = "You spent $14.50 at Bakery Cafe",
       parsedAmount = 14.50,
-      timestampMillis = 20_000L,
+      timestampMillis = java.time.LocalDate.of(2026, 12, 11)
+        .atTime(15, 4)
+        .atZone(java.time.ZoneId.systemDefault())
+        .toInstant()
+        .toEpochMilli(),
       origin = CaughtNotificationOrigin.STAGE1_AUTO_PARK,
       parkReason = "Unhandled finance transaction",
     )
     runBlocking {
       repo.save(base.copy(caughtNotifications = listOf(parkedItem)))
     }
+    RecentNotificationStore.recordLive(
+      context = app,
+      item = RecentNotificationItem(
+        id = "recent_bakery_1",
+        packageName = parkedItem.packageName,
+        appLabel = parkedItem.appLabel,
+        title = parkedItem.rawTitle,
+        body = parkedItem.rawBody,
+        timestampMillis = parkedItem.timestampMillis,
+        parsedAmount = parkedItem.parsedAmount,
+      ),
+    )
 
     val vm = BudgetViewModel(app)
     val deadline = System.currentTimeMillis() + 5_000L
@@ -593,22 +627,41 @@ class WatchtowerStage1AndHistoryTest {
     assertEquals("acc_wants", handedOff.loggingAccountId)
     assertEquals("Bakery Cafe", handedOff.noteText)
     assertEquals(parkedItem.id, handedOff.activeCaughtNotificationId)
+    assertEquals(java.time.LocalDate.of(2026, 12, 11), handedOff.selectedDate)
     assertTrue("One-Time Action must not create a Watchtower rule", handedOff.data.notificationRules.isEmpty())
 
     // Saving on Home keypad logs the transaction and clears the parked item
     vm.saveEntry()
     val saveDeadline = System.currentTimeMillis() + 5_000L
-    while ((vm.uiState.value as BudgetUiState.Main).data.transactions.isEmpty() && System.currentTimeMillis() < saveDeadline) {
+    while (
+      (
+        (vm.uiState.value as BudgetUiState.Main).data.transactions.isEmpty() ||
+          (vm.uiState.value as BudgetUiState.Main).data.activeParkedNotifications.isNotEmpty()
+        ) && System.currentTimeMillis() < saveDeadline
+    ) {
       shadowOf(Looper.getMainLooper()).idle()
       Thread.sleep(20)
     }
     shadowOf(Looper.getMainLooper()).idle()
 
     val afterSave = vm.uiState.value as BudgetUiState.Main
-    assertEquals(1, afterSave.data.transactions.size)
+    assertEquals(
+      "save feedback=${afterSave.feedbackDialog} inline=${afterSave.inlineError} snackbar=${afterSave.snackbarEvent}",
+      1,
+      afterSave.data.transactions.size,
+    )
     assertEquals(1450L, afterSave.data.transactions.single().amountCents)
+    assertEquals(
+      java.time.LocalDate.of(2026, 12, 11),
+      java.time.Instant.ofEpochMilli(afterSave.data.transactions.single().timestampEpochMillis)
+        .atZone(java.time.ZoneId.systemDefault())
+        .toLocalDate(),
+    )
     assertTrue("Parked item should be cleared once one-time transaction is saved", afterSave.data.activeParkedNotifications.isEmpty())
     assertNull(afterSave.activeCaughtNotificationId)
+    assertTrue(afterSave.isNotificationRulesOpen)
+    val handledRecent = RecentNotificationStore.loadSync(app).first { it.id == "recent_bakery_1" }
+    assertTrue(handledRecent.ruleHandled)
   }
 
   @Test
@@ -659,11 +712,11 @@ class WatchtowerStage1AndHistoryTest {
     }
 
     composeRule.waitUntil(timeoutMillis = 5_000L) {
-      composeRule.onAllNodesWithText("Parked (1)").fetchSemanticsNodes().isNotEmpty()
+      composeRule.onAllNodesWithText("Review (2)").fetchSemanticsNodes().isNotEmpty()
     }
 
-    // Switch to Parked tab -> verify parked item + near-match prompt + Create Rule / One-Time Action / Dismiss
-    composeRule.onNodeWithText("Parked (1)").performClick()
+    // Switch to Review tab -> verify parked item + maybe prompt + Create Rule / One-Time Action / Dismiss
+    composeRule.onNodeWithText("Review (2)").performClick()
     composeRule.waitForIdle()
 
     composeRule.onNodeWithText("Possible finance alert · Park for later?").assertIsDisplayed()
@@ -671,8 +724,10 @@ class WatchtowerStage1AndHistoryTest {
     assertTrue(composeRule.onAllNodesWithText("Create Rule").fetchSemanticsNodes().isNotEmpty())
     assertTrue(composeRule.onAllNodesWithText("One-Time Action").fetchSemanticsNodes().isNotEmpty())
 
-    // Switch to History tab -> verify Create Rule launches Watchtower Rule Wizard pre-populated
+    // Switch to History tab -> expand a collapsed row, then Create Rule launches Watchtower Rule Wizard
     composeRule.onNodeWithText("History", substring = true).performClick()
+    composeRule.waitForIdle()
+    composeRule.onAllNodesWithContentDescription("Expand")[0].performClick()
     composeRule.waitForIdle()
 
     composeRule.onAllNodesWithText("Create Rule")[0].performClick()
@@ -1020,15 +1075,232 @@ class WatchtowerStage1AndHistoryTest {
   }
 
   @Test
-  fun alertChannelBones_configuresImportanceLowAndNoActiveSound() {
+  fun watchtowerChannels_configureReviewHighAndAutoLogDefaultWithSound() {
     val app = ApplicationProvider.getApplicationContext<Application>()
-    com.aistudio.cadence.mxbqkp.services.CadenceNotificationListenerService.createAlertNotificationChannel(app)
+    com.example.alerts.WatchtowerAlertNotifier.ensureChannels(app)
 
     val nm = app.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-    val channel = nm.getNotificationChannel("cadence_detected_alerts")
-    assertNotNull(channel)
-    assertEquals(android.app.NotificationManager.IMPORTANCE_LOW, channel.importance)
-    assertNull("Bones-only channel must not have active custom sound bound", channel.sound)
-    assertFalse("Bones-only channel must not have vibration enabled", channel.shouldVibrate())
+    val review = nm.getNotificationChannel(com.example.alerts.WatchtowerAlertNotifier.REVIEW_CHANNEL_ID)
+    val autoLog = nm.getNotificationChannel(com.example.alerts.WatchtowerAlertNotifier.AUTOLOG_CHANNEL_ID)
+    assertNotNull(review)
+    assertNotNull(autoLog)
+    assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, review.importance)
+    assertEquals(android.app.NotificationManager.IMPORTANCE_DEFAULT, autoLog.importance)
+    assertNotNull(review.sound)
+    assertNotNull(autoLog.sound)
+    assertTrue(review.shouldVibrate())
+    assertTrue(autoLog.shouldVibrate())
+    assertNull(nm.getNotificationChannel("cadence_detected_alerts"))
+  }
+
+  @Test
+  fun showMode_postsAudibleReviewAlert_silentModePostsQuietly_offSkips() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+      shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+    val repo = LocalJsonRepository(app)
+    val nm = app.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+
+    fun caught(id: String, stamp: Long) = com.example.model.CaughtNotification(
+      id = id,
+      ruleId = "r_alert_mode",
+      packageName = "com.simplii.mobile",
+      appLabel = "Simplii",
+      rawTitle = "Card Purchase $id",
+      rawBody = "Spent $10.00 at Store $id",
+      parsedAmount = 10.00,
+      suggestedLabel = "Store",
+      actionType = NotificationActionType.INBOX,
+      defaultAccountId = "acc_needs",
+      defaultCategoryId = "cat_needs_groceries",
+      timestampMillis = stamp,
+      handled = false,
+    )
+
+    repo.saveSync(seedBudgetData().copy(settings = seedBudgetData().settings.copy(watchtowerMatchNotificationMode = com.example.model.WatchtowerMatchNotificationMode.SHOW)))
+    val showCaught = caught("c_show", 610_000L)
+    com.aistudio.cadence.mxbqkp.services.CadenceNotificationListenerService.postAlertNotification(app, showCaught)
+    val showId = (showCaught.timestampMillis % Int.MAX_VALUE).toInt()
+    val showPosted = nm.activeNotifications.firstOrNull { it.id == showId }
+    assertNotNull(showPosted)
+    assertEquals(com.example.alerts.WatchtowerAlertNotifier.REVIEW_CHANNEL_ID, showPosted!!.notification.channelId)
+
+    repo.saveSync(seedBudgetData().copy(settings = seedBudgetData().settings.copy(watchtowerMatchNotificationMode = com.example.model.WatchtowerMatchNotificationMode.SILENT)))
+    val silentCaught = caught("c_silent", 620_000L)
+    com.aistudio.cadence.mxbqkp.services.CadenceNotificationListenerService.postAlertNotification(app, silentCaught)
+    val silentId = (silentCaught.timestampMillis % Int.MAX_VALUE).toInt()
+    assertNotNull(nm.activeNotifications.firstOrNull { it.id == silentId })
+
+    repo.saveSync(seedBudgetData().copy(settings = seedBudgetData().settings.copy(watchtowerMatchNotificationMode = com.example.model.WatchtowerMatchNotificationMode.OFF)))
+    val offCaught = caught("c_off", 630_000L)
+    com.aistudio.cadence.mxbqkp.services.CadenceNotificationListenerService.postAlertNotification(app, offCaught)
+    val offId = (offCaught.timestampMillis % Int.MAX_VALUE).toInt()
+    assertTrue(nm.activeNotifications.none { it.id == offId })
+  }
+
+  @Test
+  fun autoLogAndStage1Park_postWatchtowerAlertsOnShow() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+      shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+    val repo = LocalJsonRepository(app)
+    repo.saveSync(seedBudgetData().copy(settings = seedBudgetData().settings.copy(watchtowerMatchNotificationMode = com.example.model.WatchtowerMatchNotificationMode.SHOW)))
+    val nm = app.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+
+    com.example.alerts.WatchtowerAlertNotifier.postAutoLogAlert(
+      context = app,
+      outcome = WatchtowerOutcome.EXPENSE,
+      packageName = "com.simplii.mobile",
+      appLabel = "Simplii",
+      title = "Auto-log Metro",
+      body = "You spent $22.00 at Auto-log Metro",
+      parsedAmount = 22.00,
+      timestampMillis = 700_000L,
+    )
+    val autoLogId = 80_000_000 + ((700_000L % 10_000_000L).toInt())
+    val autoLogPosted = nm.activeNotifications.firstOrNull { it.id == autoLogId }
+    assertNotNull(autoLogPosted)
+    assertEquals(com.example.alerts.WatchtowerAlertNotifier.AUTOLOG_CHANNEL_ID, autoLogPosted!!.notification.channelId)
+
+    val parked = com.example.model.CaughtNotification(
+      id = "c_park_alert",
+      ruleId = "",
+      packageName = "com.paypal.android.p2pmobile",
+      appLabel = "PayPal",
+      rawTitle = "You paid",
+      rawBody = "You paid $18.00",
+      parsedAmount = 18.00,
+      suggestedLabel = "PayPal",
+      actionType = NotificationActionType.EXPENSE,
+      defaultAccountId = "acc_needs",
+      defaultCategoryId = "cat_needs_groceries",
+      timestampMillis = 710_000L,
+      handled = false,
+      origin = CaughtNotificationOrigin.STAGE1_AUTO_PARK,
+    )
+    com.example.alerts.WatchtowerAlertNotifier.postReviewAlert(app, parked)
+    val parkId = (parked.timestampMillis % Int.MAX_VALUE).toInt()
+    val parkPosted = nm.activeNotifications.firstOrNull { it.id == parkId }
+    assertNotNull(parkPosted)
+    assertEquals(com.example.alerts.WatchtowerAlertNotifier.REVIEW_CHANNEL_ID, parkPosted!!.notification.channelId)
+  }
+
+  @Test
+  fun savingRule_offersHistoryReplayPreview_andConfirmLogsPastMatches() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val repo = LocalJsonRepository(app)
+    val base = seedBudgetData()
+    runBlocking { repo.save(base) }
+
+    val olderTs = java.time.LocalDate.of(2026, 12, 10)
+      .atTime(9, 15)
+      .atZone(java.time.ZoneId.systemDefault())
+      .toInstant()
+      .toEpochMilli()
+    val newerTs = java.time.LocalDate.of(2026, 12, 12)
+      .atTime(18, 40)
+      .atZone(java.time.ZoneId.systemDefault())
+      .toInstant()
+      .toEpochMilli()
+    RecentNotificationStore.replaceAllInDir(
+      storageDir = app.filesDir,
+      items = listOf(
+        RecentNotificationItem(
+          id = "replay_1",
+          packageName = "com.simplii.mobile",
+          appLabel = "Simplii",
+          title = "Purchase",
+          body = "You spent $8.40 at Himmel",
+          timestampMillis = olderTs,
+          parsedAmount = 8.40,
+        ),
+        RecentNotificationItem(
+          id = "replay_2",
+          packageName = "com.simplii.mobile",
+          appLabel = "Simplii",
+          title = "Purchase",
+          body = "You spent $11.10 at Himmel",
+          timestampMillis = newerTs,
+          parsedAmount = 11.10,
+        ),
+        RecentNotificationItem(
+          id = "replay_skip",
+          packageName = "com.simplii.mobile",
+          appLabel = "Simplii",
+          title = "Purchase",
+          body = "You spent $4.00 at Metro",
+          timestampMillis = newerTs,
+          parsedAmount = 4.00,
+        ),
+      ),
+      publishToGlobalFlow = true,
+    )
+
+    val vm = BudgetViewModel(app)
+    val readyDeadline = System.currentTimeMillis() + 5_000L
+    while (vm.uiState.value !is BudgetUiState.Main && System.currentTimeMillis() < readyDeadline) {
+      shadowOf(Looper.getMainLooper()).idle()
+      Thread.sleep(20)
+    }
+
+    vm.saveNotificationRule(
+      NotificationRule(
+        id = "rule_himmel_replay",
+        enabled = true,
+        packageNames = listOf("com.simplii.mobile"),
+        containsFilters = listOf("himmel"),
+        requireDollarAmount = true,
+        actionType = NotificationActionType.EXPENSE,
+        defaultAccountId = "acc_needs",
+      ),
+      offerHistoryReplay = true,
+    )
+    val previewDeadline = System.currentTimeMillis() + 5_000L
+    while (
+      (vm.uiState.value as? BudgetUiState.Main)?.ruleReplayPreview == null &&
+      System.currentTimeMillis() < previewDeadline
+    ) {
+      shadowOf(Looper.getMainLooper()).idle()
+      Thread.sleep(20)
+    }
+    val previewState = vm.uiState.value as BudgetUiState.Main
+    assertEquals(2, previewState.ruleReplayPreview?.matchCount)
+    assertEquals(1950L, previewState.ruleReplayPreview?.totalAmountCents)
+
+    vm.confirmRuleReplay()
+    val applyDeadline = System.currentTimeMillis() + 5_000L
+    while (
+      (vm.uiState.value as BudgetUiState.Main).data.transactions.size < 2 &&
+      System.currentTimeMillis() < applyDeadline
+    ) {
+      shadowOf(Looper.getMainLooper()).idle()
+      Thread.sleep(20)
+    }
+    shadowOf(Looper.getMainLooper()).idle()
+
+    val after = vm.uiState.value as BudgetUiState.Main
+    assertEquals(2, after.data.transactions.size)
+    assertEquals(
+      listOf(java.time.LocalDate.of(2026, 12, 10), java.time.LocalDate.of(2026, 12, 12)),
+      after.data.transactions.map {
+        java.time.Instant.ofEpochMilli(it.timestampEpochMillis)
+          .atZone(java.time.ZoneId.systemDefault())
+          .toLocalDate()
+      },
+    )
+    assertNull(after.ruleReplayPreview)
+    assertEquals(2, after.historyFiltered.size)
+    assertEquals(2, after.historySummary.entryCount)
+    assertEquals(1950L, after.historySummary.totalExpensesCents)
+    assertEquals(
+      198_050L,
+      after.accountCards.first { it.account.id == "acc_needs" }.account.currentBalanceCents,
+    )
+    val recent = RecentNotificationStore.loadSync(app)
+    assertTrue(recent.first { it.id == "replay_1" }.ruleHandled)
+    assertTrue(recent.first { it.id == "replay_2" }.ruleHandled)
+    assertFalse(recent.first { it.id == "replay_skip" }.ruleHandled)
   }
 }

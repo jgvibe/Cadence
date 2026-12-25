@@ -1,6 +1,9 @@
 package com.example.wear.data
 
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -220,9 +223,9 @@ class WatchQueueStore(
           val themeMode = runCatching {
             WatchThemeMode.valueOf(stsObj.optString("themeMode", WatchThemeMode.OLED_BLACK.name))
           }.getOrDefault(WatchThemeMode.OLED_BLACK)
-          val accentPreset = runCatching {
-            WatchAccentPreset.valueOf(stsObj.optString("accentPreset", WatchAccentPreset.EMERALD.name))
-          }.getOrDefault(WatchAccentPreset.EMERALD)
+          val accentPreset = WatchAccentPreset.parse(
+            stsObj.optString("accentPreset", WatchAccentPreset.EMERALD.name),
+          )
           val theme = WatchThemeSpec(
             themeMode = themeMode,
             accentPreset = accentPreset,
@@ -266,8 +269,29 @@ class WatchQueueStore(
         permissionGateCompleted = root.optBoolean("permissionGateCompleted", false),
       )
     }.onFailure {
+      preserveCorruptStateFile()
       WatchSyncDiagnostics.error("watch_queue_load_failed", "file=${stateFile.name}", it)
     }.getOrDefault(WatchPersistedState())
+  }
+
+  /**
+   * Moves an unreadable [stateFile] aside so a later [saveInternal] cannot replace the
+   * payload with empty defaults. The live path is then free for a fresh write.
+   */
+  private fun preserveCorruptStateFile() {
+    if (!stateFile.exists()) return
+    val preserved = File(storageDir, "$fileName.corrupt")
+    val target = if (preserved.exists()) {
+      File(storageDir, "$fileName.corrupt.${System.currentTimeMillis()}")
+    } else {
+      preserved
+    }
+    if (!stateFile.renameTo(target)) {
+      runCatching {
+        stateFile.copyTo(target, overwrite = false)
+        stateFile.delete()
+      }
+    }
   }
 
   private fun saveInternal(state: WatchPersistedState) {
@@ -323,12 +347,41 @@ class WatchQueueStore(
       }
     }.toString(2)
 
-    tempFile.writeText(json, Charsets.UTF_8)
-    if (stateFile.exists()) {
-      stateFile.delete()
+    val payload = json.toByteArray(Charsets.UTF_8)
+    Files.write(tempFile.toPath(), payload)
+    try {
+      Files.move(
+        tempFile.toPath(),
+        stateFile.toPath(),
+        StandardCopyOption.REPLACE_EXISTING,
+        StandardCopyOption.ATOMIC_MOVE,
+      )
+    } catch (_: AtomicMoveNotSupportedException) {
+      replaceStateFilePreservingPrior(payload)
+    } catch (_: Exception) {
+      replaceStateFilePreservingPrior(payload)
     }
-    if (!tempFile.renameTo(stateFile)) {
-      stateFile.writeText(json, Charsets.UTF_8)
+  }
+
+  /**
+   * Replaces [stateFile] only after the new payload is fully written. The previous file stays
+   * in place until the replacement succeeds.
+   */
+  private fun replaceStateFilePreservingPrior(payload: ByteArray) {
+    try {
+      Files.move(
+        tempFile.toPath(),
+        stateFile.toPath(),
+        StandardCopyOption.REPLACE_EXISTING,
+      )
+    } catch (_: Exception) {
+      val staging = File(storageDir, "$fileName.next")
+      Files.write(staging.toPath(), payload)
+      Files.move(
+        staging.toPath(),
+        stateFile.toPath(),
+        StandardCopyOption.REPLACE_EXISTING,
+      )
       tempFile.delete()
     }
   }

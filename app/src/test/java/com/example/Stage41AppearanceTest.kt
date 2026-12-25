@@ -204,8 +204,8 @@ class Stage41AppearanceTest {
           onboardingComplete = true,
           activeMonthKey = "2026-12",
           wantsKeepPercent = 30,
-          themeMode = ThemeMode.SYSTEM,
-          accentPreset = AccentPreset.DYNAMIC_WALLPAPER,
+          themeMode = ThemeMode.OLED_BLACK,
+          accentPreset = AccentPreset.COBALT,
           cardStyle = CardStyle.OUTLINED_ACCENT,
           cornerStyle = CornerStyle.BALANCED,
           amountFontStyle = AmountFontStyle.CLEAN_SANS,
@@ -242,6 +242,63 @@ class Stage41AppearanceTest {
         val validated = repo.parseAndValidateBackup(exported)
         assertTrue(validated is BackupValidationResult.Valid)
         assertEquals(settings, (validated as BackupValidationResult.Valid).data.settings)
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun savedSystemThemePreference_mapsToDarkOnRead() {
+    val dir = createTempDirectory("cadence_system_theme_compat").toFile()
+    try {
+      val repo = LocalJsonRepository(storageDir = dir)
+      val root = JSONObject(repo.exportJsonString(baseData()))
+      root.getJSONObject("settings").put("themeMode", "SYSTEM")
+
+      val decoded = repo.decodeBudgetData(root)
+      assertEquals(ThemeMode.OLED_BLACK, decoded.settings.themeMode)
+
+      val backupResult = repo.parseAndValidateBackup(root.toString(2))
+      assertTrue(backupResult is BackupValidationResult.Valid)
+      assertEquals(
+        ThemeMode.OLED_BLACK,
+        (backupResult as BackupValidationResult.Valid).data.settings.themeMode,
+      )
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun legacyDynamicWallpaperAccent_loadsAsEmeraldAndNewPresetsRoundTrip() = runBlocking {
+    val dir = createTempDirectory("cadence_accent_compat").toFile()
+    try {
+      val repo = LocalJsonRepository(storageDir = dir)
+      val legacyJson = repo.exportJsonString(baseData()).replace(
+        "\"accentPreset\": \"EMERALD\"",
+        "\"accentPreset\": \"DYNAMIC_WALLPAPER\"",
+      )
+      val decodedLegacy = repo.parseAndValidateBackup(legacyJson)
+      assertTrue(decodedLegacy is BackupValidationResult.Valid)
+      assertEquals(
+        AccentPreset.EMERALD,
+        (decodedLegacy as BackupValidationResult.Valid).data.settings.accentPreset,
+      )
+
+      for (preset in listOf(AccentPreset.COBALT, AccentPreset.MAGENTA, AccentPreset.LIME)) {
+        val data = baseData(
+          settings = AppSettings(
+            onboardingComplete = true,
+            activeMonthKey = "2026-12",
+            accentPreset = preset,
+          ),
+        )
+        repo.save(data)
+        assertEquals(preset, repo.load().settings.accentPreset)
+        val validated = repo.parseAndValidateBackup(repo.exportJsonString(data))
+        assertTrue(validated is BackupValidationResult.Valid)
+        assertEquals(preset, (validated as BackupValidationResult.Valid).data.settings.accentPreset)
       }
     } finally {
       dir.deleteRecursively()

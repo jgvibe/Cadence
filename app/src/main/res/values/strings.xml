@@ -167,16 +167,8 @@
     <string name="onboarding_no_wants_body">You didn\'t assign the Tangerine role to an account, so daily keep pacing is skipped for now. You can finish setup anytime.</string>
     <string name="onboarding_finish">Finish &amp; Start</string>
 
-    <!-- Placeholders -->
-    <string name="history_placeholder_title">Coming in Stage 2/3</string>
-    <string name="history_placeholder_subtitle">Transaction history and category breakdowns will appear here.</string>
-    <string name="settings_placeholder_title">Coming in Stage 2/3</string>
-    <string name="settings_placeholder_subtitle">Category management, account editing, and monthly controls are on the way.</string>
-    <string name="settings_reset_onboarding">Reset Onboarding</string>
     <string name="settings_reset_dialog_title">Reset onboarding?</string>
     <string name="settings_reset_dialog_body">This will clear your local accounts and transactions and restart the 2-step setup flow.</string>
-    <string name="settings_reset_confirm">Reset</string>
-    <string name="settings_reset_cancel">Cancel</string>
     <string name="settings_local_storage_note">100% offline · Saved locally as JSON</string>
 
     <!-- Stage 4 Settings, Categories, Accounts, Backup & Rollover -->
@@ -252,13 +244,15 @@
     <string name="theme_oled_black">OLED Black</string>
     <string name="theme_soft_dark">Soft Dark</string>
     <string name="theme_light">Light</string>
-    <string name="theme_system">System</string>
     <string name="appearance_accent_color">Accent Color</string>
     <string name="accent_emerald">Emerald</string>
     <string name="accent_crimson">Crimson</string>
     <string name="accent_cyan">Cyan</string>
     <string name="accent_violet">Violet</string>
     <string name="accent_amber">Amber</string>
+    <string name="accent_cobalt">Cobalt</string>
+    <string name="accent_magenta">Magenta</string>
+    <string name="accent_lime">Lime</string>
     <string name="accent_dynamic">Dynamic</string>
     <string name="appearance_card_style">Card Style</string>
     <string name="card_style_minimal">Minimal</string>
@@ -394,6 +388,9 @@
     <string name="dmz_badge_late">LATE</string>
     <string name="dmz_badge_due_today">DUE TODAY</string>
     <string name="dmz_remaining_count_pill">%1$d left</string>
+    <string name="dmz_card_remaining_format">%1$s rem.</string>
+    <string name="dmz_card_remaining_cluster_format">%1$d left · %2$s remaining</string>
+    <string name="dmz_card_next_payment_label">NEXT PAYMENT</string>
     <string name="dmz_stacked_rolled_format">%1$dx Rolled</string>
     <string name="dmz_action_pay_log">PAY &amp; LOG</string>
     <string name="dmz_action_edit">Edit</string>
@@ -404,6 +401,7 @@
     <string name="dmz_alert_pill">(!)</string>
     <string name="cd_dmz_alert_pill">View due or overdue items in The DMZ</string>
     <string name="cd_open_recurring_wizard">Add recurring bill or BNPL</string>
+    <string name="cd_open_watchtower">Open The Watchtower</string>
 
     <!-- Recurring Setup Wizard -->
     <string name="wizard_header_title">Wizard\'s Lair</string>
@@ -473,8 +471,11 @@
     <string name="dmz_schedule_more_payment_singular">… 1 more payment</string>
     <string name="cd_dmz_expand_schedule">Expand upcoming schedule</string>
     <string name="cd_dmz_collapse_schedule">Collapse upcoming schedule</string>
-    <string name="dmz_bnpl_horizon_singular_format">Cleared %1$s · 1 plan</string>
-    <string name="dmz_bnpl_horizon_plural_format">Cleared %1$s · %2$d plans</string>
+    <string name="dmz_bnpl_horizon_singular_format">Lasts until: %1$s · 1 plan</string>
+    <string name="dmz_bnpl_horizon_plural_format">Lasts until: %1$s · %2$d plans</string>
+    <string name="dmz_bnpl_breakdown_title">By month</string>
+    <string name="dmz_bnpl_breakdown_payment_singular">· 1 payment</string>
+    <string name="dmz_bnpl_breakdown_payments_format">· %1$d payments</string>
     <string name="cd_dmz_toggle_bnpl_breakdown">Toggle monthly BNPL breakdown</string>
     <string name="dmz_delete_title">Delete from The DMZ?</string>
     <string name="dmz_delete_body">Remove \"%1$s\"? Existing History entries will not be touched.</string>
@@ -522,6 +523,10 @@
     <string name="dmz_alert_action_pay_log">Pay &amp; Log</string>
     <string name="dmz_alert_action_snooze_3h">Snooze 3h</string>
     <string name="dmz_alert_action_return_dmz">Return to DMZ</string>
+    <string name="watchtower_review_channel_name">Watchtower Review</string>
+    <string name="watchtower_review_channel_description">Audible alerts when a Watchtower catch needs your review.</string>
+    <string name="watchtower_autolog_channel_name">Watchtower Auto-log</string>
+    <string name="watchtower_autolog_channel_description">Audible confirmations when Watchtower logs an expense or income.</string>
 
     <!-- Navigation Pill -->
     <string name="nav_pill_dmz">DMZ</string>

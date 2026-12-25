@@ -112,7 +112,6 @@ class HomeScreenEntryUiTest {
               onAddFavorite = { _, _, _, _, _, _, _ -> FavoriteMutationResult.EmptyLabel },
               onUndoTransaction = viewModel::undoTransaction,
               onDismissFeedbackDialog = viewModel::dismissFeedbackDialog,
-              onOpenSettings = {},
             )
           }
         }
@@ -178,5 +177,10 @@ class HomeScreenEntryUiTest {
     assertTrue("Expected row 1-2-3 above row 4-5-6", b1.top < b4.top)
     assertTrue("Expected row 4-5-6 above row 7-8-9", b4.top < b7.top)
     assertTrue("Expected row 7-8-9 above row ./0/backspace", b7.top < b0.top)
+
+    val referenceHeight = b1.bottom - b1.top
+    listOf(b1, b2, b3, b4, b5, b6, b7, b8, b9, bDec, b0, bBack).forEach { bounds ->
+      assertEquals(referenceHeight, bounds.bottom - bounds.top)
+    }
   }
 }

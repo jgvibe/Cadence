@@ -19,7 +19,9 @@ android {
 
   signingConfigs {
     create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
+      val projectDebugKeystore = rootProject.file("debug.keystore")
+      val userDebugKeystore = file("${System.getProperty("user.home")}/.android/debug.keystore")
+      storeFile = if (projectDebugKeystore.exists()) projectDebugKeystore else userDebugKeystore
       storePassword = "android"
       keyAlias = "androiddebugkey"
       keyPassword = "android"
@@ -32,7 +34,13 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
     debug {
-      signingConfig = signingConfigs.getByName("debugConfig")
+      // Prefer the project-root debug keystore when present so phone and Wear stay aligned.
+      // If it is absent, use Gradle's default debug signing (~/.android/debug.keystore).
+      signingConfig = if (rootProject.file("debug.keystore").exists()) {
+        signingConfigs.getByName("debugConfig")
+      } else {
+        signingConfigs.getByName("debug")
+      }
     }
   }
 

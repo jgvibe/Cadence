@@ -1,16 +1,12 @@
 package com.example.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -19,7 +15,6 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -151,7 +146,7 @@ private data class AccentColors(
   val onPrimaryContainer: Color,
 )
 
-private fun resolveStaticAccent(preset: AccentPreset, isDark: Boolean): AccentColors = when (preset) {
+private fun resolveStaticAccent(preset: AccentPreset, isDark: Boolean): AccentColors = when (preset.resolvedForUi()) {
   AccentPreset.EMERALD, AccentPreset.DYNAMIC_WALLPAPER -> if (isDark) {
     AccentColors(EmeraldPrimary, EmeraldOnPrimary, EmeraldContainer, EmeraldOnContainer)
   } else {
@@ -176,6 +171,21 @@ private fun resolveStaticAccent(preset: AccentPreset, isDark: Boolean): AccentCo
     AccentColors(AmberPrimaryDark, AmberOnPrimaryDark, AmberContainerDark, AmberOnContainerDark)
   } else {
     AccentColors(AmberPrimaryLight, AmberOnPrimaryLight, AmberContainerLight, AmberOnContainerLight)
+  }
+  AccentPreset.COBALT -> if (isDark) {
+    AccentColors(CobaltPrimaryDark, CobaltOnPrimaryDark, CobaltContainerDark, CobaltOnContainerDark)
+  } else {
+    AccentColors(CobaltPrimaryLight, CobaltOnPrimaryLight, CobaltContainerLight, CobaltOnContainerLight)
+  }
+  AccentPreset.MAGENTA -> if (isDark) {
+    AccentColors(MagentaPrimaryDark, MagentaOnPrimaryDark, MagentaContainerDark, MagentaOnContainerDark)
+  } else {
+    AccentColors(MagentaPrimaryLight, MagentaOnPrimaryLight, MagentaContainerLight, MagentaOnContainerLight)
+  }
+  AccentPreset.LIME -> if (isDark) {
+    AccentColors(LimePrimaryDark, LimeOnPrimaryDark, LimeContainerDark, LimeOnContainerDark)
+  } else {
+    AccentColors(LimePrimaryLight, LimeOnPrimaryLight, LimeContainerLight, LimeOnContainerLight)
   }
 }
 
@@ -264,31 +274,14 @@ fun CadenceTheme(
   appearance: CadenceAppearance = CadenceAppearance(),
   content: @Composable () -> Unit,
 ) {
-  val systemDark = isSystemInDarkTheme()
   val isDark = when (appearance.themeMode) {
     ThemeMode.OLED_BLACK, ThemeMode.SOFT_DARK -> true
     ThemeMode.LIGHT -> false
-    ThemeMode.SYSTEM -> systemDark
   }
   val isPureOled = appearance.themeMode == ThemeMode.OLED_BLACK
 
-  val context = LocalContext.current
-  val useDynamic = appearance.accentPreset == AccentPreset.DYNAMIC_WALLPAPER &&
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
-  val colorScheme = if (useDynamic) {
-    val dynamicBase = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    val dynamicAccent = AccentColors(
-      primary = dynamicBase.primary,
-      onPrimary = dynamicBase.onPrimary,
-      primaryContainer = dynamicBase.primaryContainer,
-      onPrimaryContainer = dynamicBase.onPrimaryContainer,
-    )
-    buildColorScheme(isDark = isDark, isPureOled = isPureOled, accent = dynamicAccent)
-  } else {
-    val accent = resolveStaticAccent(appearance.accentPreset, isDark)
-    buildColorScheme(isDark = isDark, isPureOled = isPureOled, accent = accent)
-  }
+  val accent = resolveStaticAccent(appearance.accentPreset, isDark)
+  val colorScheme = buildColorScheme(isDark = isDark, isPureOled = isPureOled, accent = accent)
 
   val smallRadius = when (appearance.cornerStyle) {
     CornerStyle.SHARP -> 6.dp

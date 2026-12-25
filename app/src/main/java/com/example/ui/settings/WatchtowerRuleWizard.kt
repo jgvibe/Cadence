@@ -163,19 +163,23 @@ internal object WatchtowerWizardPrefillEngine {
     val keywordChips = (prioritizedTriggers + regularKeywords).take(10)
 
     val preselected = mutableListOf<String>()
-    val senderIsAutoSafe = senderChip != null && (
+    val senderRepeatsSelectedApp = senderChip != null && (
+      (!label.isNullOrBlank() && senderChip.equals(label, ignoreCase = true)) ||
+        (!pkg.isNullOrBlank() && senderChip.equals(pkg, ignoreCase = true))
+      )
+    val senderIsAutoSafe = senderChip != null && !senderRepeatsSelectedApp && (
       senderChip.any { it.isLetter() } ||
         (senderChip.all { it.isDigit() } && senderChip.length in 4..6)
       )
 
-    if (senderIsAutoSafe && senderChip != null) {
+    if (senderIsAutoSafe) {
       preselected.add(senderChip)
     }
     if (prioritizedTriggers.isNotEmpty()) {
       preselected.add(prioritizedTriggers.first())
     } else if (preselected.isEmpty() && !hasDollarAmount && keywordChips.isNotEmpty()) {
       preselected.add(keywordChips.first())
-    } else if (preselected.isEmpty() && senderChip != null) {
+    } else if (preselected.isEmpty() && senderChip != null && !senderRepeatsSelectedApp) {
       preselected.add(senderChip)
     }
 

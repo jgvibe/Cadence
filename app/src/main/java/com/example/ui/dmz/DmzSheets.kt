@@ -87,8 +87,6 @@ private val sheetDateFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Loca
 @Composable
 fun DmzPayAndLogSheet(
   item: DmzItem,
-  accountName: String,
-  categoryLabel: String,
   onConfirmPay: (Long) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -149,16 +147,33 @@ fun DmzPayAndLogSheet(
             DmzRemainingCountPill(remainingCount = item.remainingCount)
           }
         }
-        Text(
-          text = "$accountName · $categoryLabel · Logs to History today",
-          style = MaterialTheme.typography.bodySmall,
-          color = tokens.textSecondary,
-        )
         if (item.isBnpl && item.remainingTotalCents != null) {
           Text(
             text = "Remaining total: ${CurrencyFormatter.formatCad(item.remainingTotalCents)}",
             style = tokens.moneyBodyStyle.copy(fontSize = 12.sp, color = tokens.textSecondary),
           )
+        }
+        if (previewResult != null) {
+          val outcomeText = when (previewResult) {
+            is DmzPaymentResult.PaidOff ->
+              "Full payoff — logs to History and deletes from The DMZ."
+            is DmzPaymentResult.Updated -> {
+              val u = previewResult.updatedItem
+              "After this payment: ${CurrencyFormatter.formatCad(u.currentDueAmountCents)} due ${u.nextDueDate.format(sheetDateFormatter)}"
+            }
+            DmzPaymentResult.InvalidAmount -> ""
+          }
+          if (outcomeText.isNotEmpty()) {
+            val isPaidOff = previewResult is DmzPaymentResult.PaidOff
+            Text(
+              text = outcomeText,
+              style = tokens.moneyBodyStyle.copy(
+                fontSize = 12.sp,
+                color = if (isPaidOff) tokens.statusGreen else tokens.textSecondary,
+                fontWeight = if (isPaidOff) FontWeight.SemiBold else FontWeight.Normal,
+              ),
+            )
+          }
         }
       }
 
@@ -203,44 +218,6 @@ fun DmzPayAndLogSheet(
             ),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
           )
-        }
-      }
-
-      // Live consequence preview
-      if (previewResult != null) {
-        val outcomeText = when (previewResult) {
-          is DmzPaymentResult.PaidOff ->
-            "Full payoff — logs to History and deletes from The DMZ."
-          is DmzPaymentResult.Updated -> {
-            val u = previewResult.updatedItem
-            if (u.isBnpl) {
-              "Next: ${CurrencyFormatter.formatCad(u.currentDueAmountCents)} on ${u.nextDueDate.format(sheetDateFormatter)} · ${u.remainingCount} left (${CurrencyFormatter.formatCad(u.remainingTotalCents ?: 0L)})"
-            } else {
-              "Next: ${CurrencyFormatter.formatCad(u.currentDueAmountCents)} on ${u.nextDueDate.format(sheetDateFormatter)}"
-            }
-          }
-          DmzPaymentResult.InvalidAmount -> ""
-        }
-        if (outcomeText.isNotEmpty()) {
-          Surface(
-            shape = tokens.smallShape,
-            color = if (previewResult is DmzPaymentResult.PaidOff) tokens.statusGreenBg else cs.surfaceContainer,
-            border = if (previewResult is DmzPaymentResult.PaidOff) {
-              BorderStroke(1.dp, tokens.statusGreen.copy(alpha = 0.5f))
-            } else {
-              tokens.cardBorder()
-            },
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Text(
-              text = outcomeText,
-              style = MaterialTheme.typography.bodySmall.copy(
-                color = if (previewResult is DmzPaymentResult.PaidOff) tokens.statusGreenOnBg else tokens.textSecondary,
-                fontWeight = if (previewResult is DmzPaymentResult.PaidOff) FontWeight.SemiBold else FontWeight.Normal,
-              ),
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            )
-          }
         }
       }
 

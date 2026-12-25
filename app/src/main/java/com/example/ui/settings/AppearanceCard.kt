@@ -1,6 +1,5 @@
 package com.example.ui.settings
 
-import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Palette
@@ -29,8 +27,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -46,9 +44,12 @@ import com.example.model.CornerStyle
 import com.example.model.ThemeMode
 import com.example.ui.theme.CadenceTheme
 import com.example.ui.theme.SwatchAmber
+import com.example.ui.theme.SwatchCobalt
 import com.example.ui.theme.SwatchCrimson
 import com.example.ui.theme.SwatchCyan
 import com.example.ui.theme.SwatchEmerald
+import com.example.ui.theme.SwatchLime
+import com.example.ui.theme.SwatchMagenta
 import com.example.ui.theme.SwatchViolet
 
 @Composable
@@ -70,19 +71,9 @@ fun AppearanceSectionCard(
       ThemeMode.OLED_BLACK -> R.string.theme_oled_black
       ThemeMode.SOFT_DARK -> R.string.theme_soft_dark
       ThemeMode.LIGHT -> R.string.theme_light
-      ThemeMode.SYSTEM -> R.string.theme_system
     },
   )
-  val accentLabel = stringResource(
-    when (settings.accentPreset) {
-      AccentPreset.EMERALD -> R.string.accent_emerald
-      AccentPreset.CRIMSON -> R.string.accent_crimson
-      AccentPreset.CYAN -> R.string.accent_cyan
-      AccentPreset.VIOLET -> R.string.accent_violet
-      AccentPreset.AMBER -> R.string.accent_amber
-      AccentPreset.DYNAMIC_WALLPAPER -> R.string.accent_dynamic
-    },
-  )
+  val accentLabel = stringResource(accentLabelRes(settings.accentPreset.resolvedForUi()))
   val summaryText = stringResource(R.string.settings_summary_pair_format, themeLabel, accentLabel)
 
   SettingsAccordionCard(
@@ -106,7 +97,6 @@ fun AppearanceSectionCard(
         ThemeMode.OLED_BLACK to stringResource(R.string.theme_oled_black),
         ThemeMode.SOFT_DARK to stringResource(R.string.theme_soft_dark),
         ThemeMode.LIGHT to stringResource(R.string.theme_light),
-        ThemeMode.SYSTEM to stringResource(R.string.theme_system),
       ),
       selected = settings.themeMode,
       onSelect = onSelectThemeMode,
@@ -115,8 +105,8 @@ fun AppearanceSectionCard(
 
     // Accent Color Swatches
     AppearanceControlLabel(text = stringResource(R.string.appearance_accent_color))
-    AccentSwatchRow(
-      selected = settings.accentPreset,
+    AccentSwatchGrid(
+      selected = settings.accentPreset.resolvedForUi(),
       onSelect = onSelectAccentPreset,
     )
 
@@ -318,111 +308,106 @@ private fun <T : Enum<T>> SegmentedOptionRow(
   }
 }
 
+private fun accentLabelRes(preset: AccentPreset): Int = when (preset) {
+  AccentPreset.EMERALD, AccentPreset.DYNAMIC_WALLPAPER -> R.string.accent_emerald
+  AccentPreset.CRIMSON -> R.string.accent_crimson
+  AccentPreset.CYAN -> R.string.accent_cyan
+  AccentPreset.VIOLET -> R.string.accent_violet
+  AccentPreset.AMBER -> R.string.accent_amber
+  AccentPreset.COBALT -> R.string.accent_cobalt
+  AccentPreset.MAGENTA -> R.string.accent_magenta
+  AccentPreset.LIME -> R.string.accent_lime
+}
+
+private fun accentSwatchColor(preset: AccentPreset): Color = when (preset) {
+  AccentPreset.EMERALD, AccentPreset.DYNAMIC_WALLPAPER -> SwatchEmerald
+  AccentPreset.CRIMSON -> SwatchCrimson
+  AccentPreset.CYAN -> SwatchCyan
+  AccentPreset.VIOLET -> SwatchViolet
+  AccentPreset.AMBER -> SwatchAmber
+  AccentPreset.COBALT -> SwatchCobalt
+  AccentPreset.MAGENTA -> SwatchMagenta
+  AccentPreset.LIME -> SwatchLime
+}
+
 @Composable
-private fun AccentSwatchRow(
+private fun AccentSwatchGrid(
   selected: AccentPreset,
   onSelect: (AccentPreset) -> Unit,
 ) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
-  val dynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-  val swatches = listOf(
-    Triple(AccentPreset.EMERALD, SwatchEmerald, R.string.accent_emerald),
-    Triple(AccentPreset.CRIMSON, SwatchCrimson, R.string.accent_crimson),
-    Triple(AccentPreset.CYAN, SwatchCyan, R.string.accent_cyan),
-    Triple(AccentPreset.VIOLET, SwatchViolet, R.string.accent_violet),
-    Triple(AccentPreset.AMBER, SwatchAmber, R.string.accent_amber),
-    Triple(AccentPreset.DYNAMIC_WALLPAPER, cs.primary, R.string.accent_dynamic),
-  )
-
-  Row(
-    modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.SpaceBetween,
-    verticalAlignment = Alignment.CenterVertically,
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("accent_swatch_grid"),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    swatches.forEach { (preset, swatchColor, labelRes) ->
-      val isSelected = selected == preset
-      val isDynamic = preset == AccentPreset.DYNAMIC_WALLPAPER
-      val label = stringResource(labelRes)
-
-      Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-        modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .clip(RoundedCornerShape(10.dp))
-          .clickable { onSelect(preset) }
-          .padding(horizontal = 2.dp, vertical = 2.dp)
-          .testTag("accent_swatch_${preset.name.lowercase()}"),
+    AccentPreset.pickerPresets.chunked(4).forEach { rowPresets ->
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        Box(
-          contentAlignment = Alignment.Center,
-          modifier = Modifier
-            .size(38.dp)
-            .clip(CircleShape)
-            .then(
-              if (isSelected) {
-                Modifier.border(2.dp, cs.onSurface, CircleShape)
-              } else {
-                Modifier.border(1.dp, tokens.cardBorderColor, CircleShape)
-              },
-            )
-            .padding(3.dp),
-        ) {
-          Box(
-            contentAlignment = Alignment.Center,
+        rowPresets.forEach { preset ->
+          val isSelected = selected == preset
+          val swatchColor = accentSwatchColor(preset)
+          val label = stringResource(accentLabelRes(preset))
+
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier
-              .size(30.dp)
-              .clip(CircleShape)
-              .then(
-                if (isDynamic) {
-                  Modifier.background(
-                    brush = Brush.sweepGradient(
-                      colors = listOf(
-                        SwatchEmerald,
-                        SwatchCyan,
-                        SwatchViolet,
-                        SwatchCrimson,
-                        SwatchAmber,
-                        SwatchEmerald,
-                      ),
-                    ),
-                  )
-                } else {
-                  Modifier.background(swatchColor)
-                },
-              ),
+              .weight(1f)
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(10.dp))
+              .clickable { onSelect(preset) }
+              .padding(horizontal = 2.dp, vertical = 2.dp)
+              .testTag("accent_swatch_${preset.name.lowercase()}"),
           ) {
-            when {
-              isSelected -> Icon(
-                imageVector = Icons.Outlined.Check,
-                contentDescription = stringResource(R.string.cd_accent_selected),
-                tint = if (preset == AccentPreset.CRIMSON || preset == AccentPreset.VIOLET) {
-                  Color.White
-                } else {
-                  Color(0xFF0A0A0A)
-                },
-                modifier = Modifier.size(16.dp),
-              )
-              isDynamic && dynamicSupported -> Icon(
-                imageVector = Icons.Outlined.AutoAwesome,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(14.dp),
-              )
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .then(
+                  if (isSelected) {
+                    Modifier.border(2.dp, cs.onSurface, CircleShape)
+                  } else {
+                    Modifier.border(1.dp, tokens.cardBorderColor, CircleShape)
+                  },
+                )
+                .padding(3.dp),
+            ) {
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                  .size(30.dp)
+                  .clip(CircleShape)
+                  .background(swatchColor),
+              ) {
+                if (isSelected) {
+                  Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = stringResource(R.string.cd_accent_selected),
+                    tint = if (swatchColor.luminance() > 0.45f) Color(0xFF0A0A0A) else Color.White,
+                    modifier = Modifier.size(16.dp),
+                  )
+                }
+              }
             }
+            Text(
+              text = label,
+              style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                color = if (isSelected) cs.onSurface else tokens.textTertiary,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+              ),
+              maxLines = 1,
+            )
           }
         }
-        Text(
-          text = label,
-          style = MaterialTheme.typography.labelSmall.copy(
-            fontSize = 10.sp,
-            color = if (isSelected) cs.onSurface else tokens.textTertiary,
-            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-          ),
-          maxLines = 1,
-        )
       }
     }
   }

@@ -1369,4 +1369,70 @@ class DmzEngineAndPersistenceTest {
     assertEquals(1, stateAfterChecked.data.transactions.size)
     assertEquals(40_00L, stateAfterChecked.data.transactions.first().amountCents)
   }
+
+  @Test
+  fun cardRemainingBalanceCents_usesPayableRemainingTotalOnlyWhenMultipleInstallmentsRemain() {
+    val bill = DmzEngine.createBillItem(
+      id = "bill_rent",
+      name = "Rent",
+      provider = "Bill",
+      accountId = "acc_needs",
+      categoryId = null,
+      perBillAmountCents = 120_000L,
+      firstDueDate = LocalDate.of(2026, 4, 1),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+    )
+    assertNull(DmzEngine.cardRemainingBalanceCents(bill))
+
+    val uneven = DmzEngine.planBnplCreation(
+      name = "Desk",
+      provider = "PayPal",
+      accountId = "acc_wants",
+      categoryId = null,
+      fullTotalCents = 10_000L,
+      paymentCount = 3,
+      firstDueDate = LocalDate.of(2026, 3, 1),
+      intervalCount = 1,
+      intervalUnit = DmzIntervalUnit.MONTHS,
+      hasInterest = true,
+      payFirstNow = true,
+    ).stagedItem!!
+    assertEquals(2, uneven.remainingCount)
+    assertEquals(6_667L, uneven.remainingTotalCents)
+    assertEquals(6_667L, DmzEngine.cardRemainingBalanceCents(uneven))
+    assertEquals(
+      uneven.remainingTotalCents,
+      DmzEngine.projectBnplFullSchedule(uneven).sumOf { it.amountCents },
+    )
+
+    val afterNext = DmzEngine.applyPayment(uneven, uneven.currentDueAmountCents) as DmzPaymentResult.Updated
+    assertEquals(1, afterNext.updatedItem.remainingCount)
+    assertEquals(3_334L, afterNext.updatedItem.remainingTotalCents)
+    assertNull(DmzEngine.cardRemainingBalanceCents(afterNext.updatedItem))
+
+    val custom = DmzEngine.applyBnplEdit(
+      original = uneven,
+      name = uneven.name,
+      provider = uneven.provider,
+      accountId = uneven.accountId,
+      categoryId = uneven.categoryId,
+      nextDueDate = uneven.nextDueDate,
+      intervalCount = uneven.intervalCount,
+      intervalUnit = uneven.intervalUnit,
+      remainingCount = 4,
+      remainingTotalCents = 10_000L,
+      hasInterest = true,
+      customRegularPaymentCents = 3_000L,
+    )
+    assertEquals(4, custom.remainingCount)
+    assertEquals(10_000L, DmzEngine.cardRemainingBalanceCents(custom))
+    assertEquals(
+      custom.remainingTotalCents,
+      DmzEngine.projectBnplFullSchedule(custom).sumOf { it.amountCents },
+    )
+
+    val fallback = uneven.copy(remainingCount = 3, remainingTotalCents = null, currentDueAmountCents = 2_500L)
+    assertEquals(2_500L, DmzEngine.cardRemainingBalanceCents(fallback))
+  }
 }

@@ -28,7 +28,7 @@ data class Stage1Evaluation(
  * Strictly invoked ONLY after active Watchtower rules have evaluated and missed (`matchedRule == null`).
  * Setting [isEnabled] to `false` (or removing this helper in a future stage) disables all
  * auto-parking and near-match prompts without affecting core Watchtower rule evaluation or the
- * 25-item rolling [RecentNotificationStore].
+ * rolling [RecentNotificationStore].
  */
 object WatchtowerStage1Helper {
 

@@ -70,7 +70,6 @@ enum class ThemeMode {
   OLED_BLACK,
   SOFT_DARK,
   LIGHT,
-  SYSTEM,
 }
 
 enum class AccentPreset {
@@ -79,7 +78,27 @@ enum class AccentPreset {
   CYAN,
   VIOLET,
   AMBER,
+  COBALT,
+  MAGENTA,
+  LIME,
   DYNAMIC_WALLPAPER,
+  ;
+
+  fun resolvedForUi(): AccentPreset =
+    if (this == DYNAMIC_WALLPAPER) EMERALD else this
+
+  companion object {
+    val pickerPresets: List<AccentPreset> = listOf(
+      EMERALD,
+      LIME,
+      CYAN,
+      COBALT,
+      VIOLET,
+      MAGENTA,
+      CRIMSON,
+      AMBER,
+    )
+  }
 }
 
 enum class CardStyle {

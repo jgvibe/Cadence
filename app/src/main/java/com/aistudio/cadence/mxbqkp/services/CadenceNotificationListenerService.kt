@@ -1,23 +1,17 @@
 package com.aistudio.cadence.mxbqkp.services
 
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Person
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.content.ContextCompat
-import com.example.MainActivity
 import com.example.alerts.DmzDataChangeBus
+import com.example.alerts.WatchtowerAlertNotifier
 import com.example.data.LocalJsonRepository
 import com.example.data.RecentNotificationStore
 import com.example.domain.WatchtowerRuleEngine
@@ -25,7 +19,6 @@ import com.example.model.CaughtNotification
 import com.example.model.RecentNotificationItem
 import com.example.model.WatchtowerOutcome
 import com.example.util.WizardWatchFormatter
-import java.util.Locale
 import java.util.UUID
 import java.util.regex.Pattern
 
@@ -39,7 +32,6 @@ class CadenceNotificationListenerService : NotificationListenerService() {
 
     companion object {
         private const val LOG_TAG = "CadenceNoti"
-        private const val ALERT_CHANNEL_ID = "cadence_detected_alerts"
         private const val PREF_NAME = "cadence_listener_prefs"
         private const val KEY_WATERMARK = "listener_watermark_millis"
 
@@ -259,120 +251,12 @@ class CadenceNotificationListenerService : NotificationListenerService() {
             return false
         }
 
-        private val postedAlertDedupeMap = mutableMapOf<String, Long>()
-
         fun createAlertNotificationChannel(context: Context) {
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val channel = NotificationChannel(
-                ALERT_CHANNEL_ID,
-                "Cadence Detected Alerts",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Silent match confirmation alerts when a Watchtower rule matches"
-                enableVibration(false)
-                setSound(null, null)
-            }
-            manager.createNotificationChannel(channel)
+            WatchtowerAlertNotifier.ensureChannels(context)
         }
 
         fun postAlertNotification(context: Context, caught: CaughtNotification) {
-            val repo = LocalJsonRepository(context)
-            val settings = repo.loadSync().settings
-            val mode = settings.watchtowerMatchNotificationMode
-
-            if (mode == com.example.model.WatchtowerMatchNotificationMode.OFF) {
-                Log.d(LOG_TAG, "Match confirmation notifications are OFF; skipping alert post for caughtId=${caught.id}")
-                return
-            }
-
-            val sigKey = "${caught.packageName.lowercase(Locale.ROOT)}|${caught.rawTitle.trim().lowercase(Locale.ROOT)}|${caught.rawBody.trim().lowercase(Locale.ROOT)}"
-            val dedupeId = caught.id
-            val now = System.currentTimeMillis()
-            val isDuplicateAlert = synchronized(postedAlertDedupeMap) {
-                val lastPostedSig = postedAlertDedupeMap[sigKey]
-                val lastPostedId = postedAlertDedupeMap[dedupeId]
-                val isDup = (lastPostedSig != null && now - lastPostedSig < COOLDOWN_MILLIS) ||
-                    (lastPostedId != null && now - lastPostedId < COOLDOWN_MILLIS)
-
-                postedAlertDedupeMap[sigKey] = now
-                postedAlertDedupeMap[dedupeId] = now
-                postedAlertDedupeMap.entries.removeIf { now - it.value > COOLDOWN_MILLIS }
-                isDup
-            }
-
-            if (isDuplicateAlert) {
-                Log.d(LOG_TAG, "Match confirmation notification alert already fired for caughtId=${caught.id}; skipping duplicate post")
-                return
-            }
-
-            createAlertNotificationChannel(context)
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    Log.d(LOG_TAG, "Failed to post alert: POST_NOTIFICATIONS permission not granted")
-                    return
-                }
-            }
-
-            val intent = Intent(context, MainActivity::class.java).apply {
-                action = Intent.ACTION_MAIN
-                addCategory(Intent.CATEGORY_LAUNCHER)
-                putExtra("cadence_caught_notification_id", caught.id)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                caught.id.hashCode(),
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val notifId = (caught.timestampMillis % Int.MAX_VALUE).toInt()
-
-            val dismissIntent = Intent(context, com.example.services.CaughtNotificationDismissReceiver::class.java).apply {
-                action = "com.example.ACTION_DISMISS_CAUGHT"
-                putExtra("cadence_caught_notification_id", caught.id)
-                putExtra("notification_id", notifId)
-            }
-            val dismissPendingIntent = PendingIntent.getBroadcast(
-                context,
-                (caught.id + "_dismiss").hashCode(),
-                dismissIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-
-            val amountStr = caught.parsedAmount?.let { String.format(Locale.US, "%.2f", it) } ?: ""
-            val title = if (amountStr.isNotEmpty()) "$$amountStr from ${caught.appLabel}" else "Matched ${caught.appLabel}"
-
-            val builder = Notification.Builder(context, ALERT_CHANNEL_ID)
-                .setSmallIcon(com.example.R.mipmap.ic_launcher)
-                .setContentTitle(title)
-                .setContentText(caught.rawBody)
-                .setContentIntent(pendingIntent)
-                .setAutoCancel(true)
-                .addAction(
-                    Notification.Action.Builder(
-                        null,
-                        "Dismiss",
-                        dismissPendingIntent
-                    ).build()
-                )
-
-            if (mode == com.example.model.WatchtowerMatchNotificationMode.SILENT) {
-                builder.setDefaults(0)
-                builder.setVibrate(longArrayOf(0L))
-                builder.setSound(null)
-                builder.setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
-            }
-
-            try {
-                manager.notify(notifId, builder.build())
-                Log.d(LOG_TAG, "Successfully posted alert notification (id=$notifId, mode=$mode) for caughtId=${caught.id}")
-            } catch (e: Exception) {
-                Log.e(LOG_TAG, "Error posting alert notification", e)
-            }
+            WatchtowerAlertNotifier.postReviewAlert(context, caught)
         }
     }
 
@@ -513,14 +397,31 @@ class CadenceNotificationListenerService : NotificationListenerService() {
             }
             pipelineResult.ruleHandled -> {
                 Log.d(LOG_TAG, "Rule '${pipelineResult.matchedRuleId}' MATCHED first for pkg=$pkgName, outcome=${pipelineResult.outcome}; Stage-1 short-circuited")
-                if (pipelineResult.outcome == WatchtowerOutcome.INBOX) {
-                    pipelineResult.inboxAlertItem?.let { caught ->
-                        postAlertNotification(this, caught)
+                when (pipelineResult.outcome) {
+                    WatchtowerOutcome.INBOX -> {
+                        pipelineResult.inboxAlertItem?.let { caught ->
+                            postAlertNotification(this, caught)
+                        }
                     }
+                    WatchtowerOutcome.EXPENSE,
+                    WatchtowerOutcome.INCOME -> {
+                        WatchtowerAlertNotifier.postAutoLogAlert(
+                            context = this,
+                            outcome = pipelineResult.outcome,
+                            packageName = pkgName,
+                            appLabel = appLabel,
+                            title = extractedTitle,
+                            body = trimmedBody,
+                            parsedAmount = extractParsedAmount("$extractedTitle $trimmedBody"),
+                            timestampMillis = messageTimestamp,
+                        )
+                    }
+                    else -> Unit
                 }
             }
             pipelineResult.autoParkedItem != null -> {
                 Log.d(LOG_TAG, "Unhandled strong finance candidate auto-parked for pkg=$pkgName (id=${pipelineResult.autoParkedItem.id})")
+                postAlertNotification(this, pipelineResult.autoParkedItem)
             }
             else -> {
                 Log.d(LOG_TAG, "Recent recorded; no rule match for pkg=$pkgName (stage1=${pipelineResult.stage1Signal})")

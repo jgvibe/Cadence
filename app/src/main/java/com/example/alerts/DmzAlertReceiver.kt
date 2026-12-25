@@ -52,24 +52,41 @@ class DmzAlertReceiver : BroadcastReceiver() {
         val itemId = intent.getStringExtra(DmzAlertContract.EXTRA_ITEM_ID) ?: return
         val dueDateIso = intent.getStringExtra(DmzAlertContract.EXTRA_DUE_DATE)
         val repository = LocalJsonRepository(appContext)
-        val data = repository.loadSync()
-        val item = data.dmzItems.firstOrNull { it.id == itemId }
-        if (item == null || (!dueDateIso.isNullOrBlank() && item.nextDueDate.toString() != dueDateIso)) {
-          DmzAlertScheduler.cancelAlertsForItem(appContext, itemId)
-          return
+        var itemForNotice: com.example.model.DmzItem? = null
+        var payResult: DmzPayExecutionResult? = null
+        val saved = repository.mutateSync { data ->
+          val item = data.dmzItems.firstOrNull { it.id == itemId }
+          itemForNotice = item
+          if (item == null || (!dueDateIso.isNullOrBlank() && item.nextDueDate.toString() != dueDateIso)) {
+            payResult = DmzPayExecutionResult.ItemNotFound
+            return@mutateSync data
+          }
+          val result = DmzPaymentExecutor.payAndLog(
+            data = data,
+            itemId = itemId,
+            paidAmountCents = null,
+            today = LocalDate.now(),
+          )
+          payResult = result
+          if (result is DmzPayExecutionResult.Success) result.updatedData else data
         }
 
-        when (val result = DmzPaymentExecutor.payAndLog(data = data, itemId = itemId, paidAmountCents = null, today = LocalDate.now())) {
+        when (val result = payResult) {
           is DmzPayExecutionResult.Success -> {
-            repository.saveSync(result.updatedData)
             DmzAlertScheduler.cancelAlertsForItem(appContext, itemId)
-            DmzAlertScheduler.rescheduleAll(appContext, result.updatedData)
+            DmzAlertScheduler.rescheduleAll(appContext, saved)
             DmzDataChangeBus.notifyExternalChange()
           }
           is DmzPayExecutionResult.OverdraftBlocked -> {
-            DmzAlertScheduler.showOverdraftNotice(appContext, item, result.accountName)
+            val item = itemForNotice
+            if (item != null) {
+              DmzAlertScheduler.showOverdraftNotice(appContext, item, result.accountName)
+            }
           }
           DmzPayExecutionResult.ItemNotFound,
+          null -> {
+            DmzAlertScheduler.cancelAlertsForItem(appContext, itemId)
+          }
           DmzPayExecutionResult.NoAccountAvailable,
           DmzPayExecutionResult.InvalidAmount -> {
             DmzAlertScheduler.dismissNotification(appContext, itemId)

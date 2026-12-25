@@ -84,7 +84,6 @@ data class WearUiState(
   val formattedAmount: String? = null,
   val amountCents: Long? = null,
   val syncedAtMillis: Long? = null,
-  val isPhoneConfigured: Boolean = false,
   val favorites: List<WatchFavoriteTemplate> = WatchStarterFavorites.defaults(),
   val pendingCount: Int = 0,
   val latestUndoableEntry: PendingWatchEntry? = null,
@@ -167,12 +166,19 @@ class SystemWatchAlertNotifier(
 
       val title: String
       val body: String
-      if (rejectedCount > 0) {
-        title = context.getString(R.string.wear_notif_blocked_title)
-        body = context.getString(R.string.wear_notif_blocked_body, rejectedCount)
-      } else {
-        title = context.getString(R.string.wear_notif_synced_title)
-        body = context.getString(R.string.wear_notif_synced_body, acceptedCount)
+      when {
+        acceptedCount > 0 && rejectedCount > 0 -> {
+          title = context.getString(R.string.wear_notif_mixed_title)
+          body = context.getString(R.string.wear_notif_mixed_body, acceptedCount, rejectedCount)
+        }
+        rejectedCount > 0 -> {
+          title = context.getString(R.string.wear_notif_blocked_title)
+          body = context.getString(R.string.wear_notif_blocked_body, rejectedCount)
+        }
+        else -> {
+          title = context.getString(R.string.wear_notif_synced_title)
+          body = context.getString(R.string.wear_notif_synced_body, acceptedCount)
+        }
       }
 
       val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -425,11 +431,9 @@ class PlayServicesWearTransport(
           dataMap.getString(WatchSyncContract.KEY_THEME_MODE) ?: WatchThemeMode.OLED_BLACK.name,
         )
       }.getOrDefault(WatchThemeMode.OLED_BLACK)
-      val accentPreset = runCatching {
-        WatchAccentPreset.valueOf(
-          dataMap.getString(WatchSyncContract.KEY_ACCENT_PRESET) ?: WatchAccentPreset.EMERALD.name,
-        )
-      }.getOrDefault(WatchAccentPreset.EMERALD)
+      val accentPreset = WatchAccentPreset.parse(
+        dataMap.getString(WatchSyncContract.KEY_ACCENT_PRESET) ?: WatchAccentPreset.EMERALD.name,
+      )
       val theme = WatchThemeSpec(
         themeMode = themeMode,
         accentPreset = accentPreset,
@@ -499,6 +503,7 @@ class WearSyncClient(
 ) {
 
   private val drainMutex = Mutex()
+  private val queueLock = Any()
   private val foregroundClients = AtomicInteger(0)
 
   private val _uiState = MutableStateFlow(buildUiState(store.loadSync()))
@@ -585,10 +590,6 @@ class WearSyncClient(
     syncUiFromStore(updated)
   }
 
-  fun clearSyncBanner() {
-    _uiState.update { it.copy(syncBannerMessage = null) }
-  }
-
   /**
    * Queues a wrist transaction atomically on disk, exposes it immediately for one-tap Undo and
    * pending badge display, and schedules queue drain after [undoGraceDelayMillis].
@@ -612,8 +613,10 @@ class WearSyncClient(
       createdAtMillis = clockProvider(),
       favoriteId = favoriteId,
     )
-    val updated = store.enqueue(entry)
-    syncUiFromStore(updated, clearBanner = true)
+    synchronized(queueLock) {
+      val updated = store.enqueue(entry)
+      syncUiFromStore(updated, clearBanner = true)
+    }
 
     graceDrainJob?.cancel()
     graceDrainJob = scope.launch {
@@ -635,7 +638,10 @@ class WearSyncClient(
     graceDrainJob?.cancel()
     graceDrainJob = null
 
-    when (val result = store.undoLatestUnreconciled()) {
+    val result = synchronized(queueLock) {
+      store.undoLatestUnreconciled()
+    }
+    when (result) {
       is UndoQueueResult.NothingToUndo -> {
         syncUiFromStore(result.state)
       }
@@ -657,6 +663,12 @@ class WearSyncClient(
           scope.launch {
             drainNow(notifyInBackground = false)
           }
+        } else {
+          scope.launch {
+            drainMutex.withLock {
+              restageQueueFlushFromStore(published = null)
+            }
+          }
         }
       }
     }
@@ -669,7 +681,15 @@ class WearSyncClient(
    * if real-time message delivery drops or no peer node is currently reachable.
    */
   suspend fun drainNow(notifyInBackground: Boolean = false): Boolean = drainMutex.withLock {
-    val initial = store.loadSync()
+    val initial = synchronized(queueLock) {
+      val current = store.loadSync()
+      // Mark queued entries as in-flight before staging DataLayer/Message transmissions so that an
+      // Undo tapped during an offline or delayed flush still records a remote undo tombstone.
+      if (current.pendingEntries.isNotEmpty()) {
+        store.markEntriesSent(current.pendingEntries.map { it.clientEntryId })
+      }
+      store.loadSync()
+    }
     if (initial.pendingEntries.isEmpty() && initial.pendingUndoIds.isEmpty()) {
       transport.clearQueueFlushSnapshot()
       _uiState.update { it.copy(isDraining = false) }
@@ -677,22 +697,18 @@ class WearSyncClient(
     }
 
     val now = clockProvider()
-    // Mark queued entries as in-flight before staging DataLayer/Message transmissions so that an
-    // Undo tapped during an offline or delayed flush still records a remote undo tombstone.
-    if (initial.pendingEntries.isNotEmpty()) {
-      store.markEntriesSent(initial.pendingEntries.map { it.clientEntryId })
-    }
-
     val peers = transport.resolvePhonePeers()
     val nodes = peers.targetNodeIds
+    val flushSnapshot = synchronized(queueLock) { store.loadSync() }
     val stagedDataItem = transport.publishQueueFlushSnapshot(
-      entries = initial.pendingEntries,
-      undoIds = initial.pendingUndoIds,
+      entries = flushSnapshot.pendingEntries,
+      undoIds = flushSnapshot.pendingUndoIds,
       sentAtMillis = now,
     )
 
     if (nodes.isEmpty()) {
-      val diag = "drain_deferred_offline: entries=${initial.pendingEntries.size} undos=${initial.pendingUndoIds.size} dataItemStaged=$stagedDataItem"
+      restageQueueFlushFromStore(published = flushSnapshot)
+      val diag = "drain_deferred_offline: entries=${flushSnapshot.pendingEntries.size} undos=${flushSnapshot.pendingUndoIds.size} dataItemStaged=$stagedDataItem"
       WatchSyncDiagnostics.warn("watch_drain_no_peers", diag)
       _uiState.update {
         it.copy(
@@ -713,7 +729,8 @@ class WearSyncClient(
     var sentAny = false
 
     // 1. Replay any pending remote undo requests first so cancellations win cleanly.
-    for (undoId in initial.pendingUndoIds) {
+    val undoIds = synchronized(queueLock) { store.loadSync().pendingUndoIds }
+    for (undoId in undoIds) {
       val payload = WatchWireCodec.encodeUndoRequest(
         clientEntryId = undoId,
         requestedAtMillis = clockProvider(),
@@ -734,9 +751,10 @@ class WearSyncClient(
     }
 
     // 2. Transmit remaining pending entries batch.
-    val latest = store.loadSync()
+    val latest = synchronized(queueLock) { store.loadSync() }
     val entriesToSend = latest.pendingEntries
     if (entriesToSend.isEmpty()) {
+      restageQueueFlushFromStore(published = flushSnapshot)
       _uiState.update {
         it.copy(
           isDraining = false,
@@ -747,7 +765,9 @@ class WearSyncClient(
     }
 
     _uiState.update { it.copy(isDraining = true) }
-    store.markEntriesSent(entriesToSend.map { it.clientEntryId })
+    synchronized(queueLock) {
+      store.markEntriesSent(entriesToSend.map { it.clientEntryId })
+    }
 
     val batchSentAt = clockProvider()
     val batchPayload = WatchWireCodec.encodeEntriesBatch(
@@ -761,6 +781,8 @@ class WearSyncClient(
         sentAny = true
       }
     }
+
+    restageQueueFlushFromStore(published = flushSnapshot)
 
     if (!batchDelivered) {
       val diag = "entries_msg_failed: count=${entriesToSend.size} nodes=${nodes.joinToString(",")} dataItemStaged=$stagedDataItem"
@@ -777,6 +799,23 @@ class WearSyncClient(
       _uiState.update { it.copy(lastSyncDiagnostic = diag) }
     }
     return@withLock sentAny
+  }
+
+  private suspend fun restageQueueFlushFromStore(published: WatchPersistedState?) {
+    val current = synchronized(queueLock) { store.loadSync() }
+    val unchanged = published != null &&
+      current.pendingEntries.map { it.clientEntryId } == published.pendingEntries.map { it.clientEntryId } &&
+      current.pendingUndoIds == published.pendingUndoIds
+    if (unchanged) return
+    if (current.pendingEntries.isEmpty() && current.pendingUndoIds.isEmpty()) {
+      transport.clearQueueFlushSnapshot()
+    } else {
+      transport.publishQueueFlushSnapshot(
+        entries = current.pendingEntries,
+        undoIds = current.pendingUndoIds,
+        sentAtMillis = clockProvider(),
+      )
+    }
   }
 
   fun handleIncomingSafeToSpend(
@@ -923,7 +962,6 @@ class WearSyncClient(
         formattedAmount = sts?.formattedAmount,
         amountCents = sts?.amountCents,
         syncedAtMillis = sts?.syncedAtMillis?.takeIf { it > 0L },
-        isPhoneConfigured = sts?.isConfigured ?: false,
         favorites = resolvedFavorites,
         pendingCount = persisted.pendingEntries.size,
         latestUndoableEntry = persisted.pendingEntries.lastOrNull(),

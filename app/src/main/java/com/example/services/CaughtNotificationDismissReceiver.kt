@@ -11,20 +11,23 @@ import kotlinx.coroutines.launch
 
 class CaughtNotificationDismissReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val caughtId = intent.getStringExtra("cadence_caught_notification_id") ?: return
         val notificationId = intent.getIntExtra("notification_id", -1)
         if (notificationId != -1) {
             runCatching {
                 NotificationManagerCompat.from(context.applicationContext).cancel(notificationId)
             }
         }
+        val markHandled = intent.getBooleanExtra("cadence_mark_handled", true)
+        val caughtId = intent.getStringExtra("cadence_caught_notification_id")
+        if (!markHandled || caughtId.isNullOrBlank()) return
         val repo = LocalJsonRepository(context.applicationContext)
         CoroutineScope(Dispatchers.IO).launch {
-            val data = repo.loadSync()
-            val updatedList = data.caughtNotifications.map {
-                if (it.id == caughtId) it.copy(handled = true) else it
+            repo.mutateSync { data ->
+                val updatedList = data.caughtNotifications.map {
+                    if (it.id == caughtId) it.copy(handled = true) else it
+                }
+                data.copy(caughtNotifications = updatedList)
             }
-            repo.saveSync(data.copy(caughtNotifications = updatedList))
         }
     }
 }

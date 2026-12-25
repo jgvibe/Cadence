@@ -26,10 +26,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,6 +60,7 @@ import com.example.R
 import com.example.model.CardStyle
 import com.example.model.NavPillMode
 import com.example.ui.MainTab
+import com.example.ui.theme.CadenceAppearance
 import com.example.ui.theme.CadenceTheme
 
 private data class NavPillTabSpec(
@@ -167,6 +171,58 @@ fun FloatingNavPill(
             modifier = Modifier.testTag("${testTagPrefix}_tab_${spec.tagSuffix}"),
           )
         }
+      }
+    }
+  }
+}
+
+/**
+ * Standalone Settings gear that sits outside the nav pill, using the same
+ * surface, border, and elevation tokens as [FloatingNavPill].
+ * [appearance] is applied so the circle fill, accent ring, and icon follow
+ * the active theme wherever this button is composed.
+ */
+@Composable
+fun SettingsGearButton(
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  appearance: CadenceAppearance = CadenceTheme.tokens.appearance,
+) {
+  CadenceTheme(appearance = appearance) {
+    val cs = MaterialTheme.colorScheme
+    val tokens = CadenceTheme.tokens
+    val haptics = LocalHapticFeedback.current
+    val circleBorderColor = cs.primary.copy(alpha = if (tokens.isDark) 0.45f else 0.55f)
+
+    Surface(
+      shape = CircleShape,
+      color = cs.surfaceContainer,
+      contentColor = cs.primary,
+      border = BorderStroke(1.dp, circleBorderColor),
+      shadowElevation = if (tokens.isDark) 6.dp else 3.dp,
+      modifier = modifier
+        .size(48.dp)
+        .testTag("home_settings_button"),
+    ) {
+      Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+          .fillMaxSize()
+          .clip(CircleShape)
+          .clickable(
+            role = Role.Button,
+            onClick = {
+              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              onClick()
+            },
+          ),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.Settings,
+          contentDescription = stringResource(R.string.nav_settings),
+          tint = cs.primary,
+          modifier = Modifier.size(22.dp),
+        )
       }
     }
   }

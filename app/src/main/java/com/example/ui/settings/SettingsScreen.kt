@@ -32,7 +32,6 @@ import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.CellTower
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
@@ -110,7 +109,6 @@ private const val KEY_SECTION_BUDGET_ALERTS = "section_budget_alerts"
 private const val KEY_SECTION_ACCOUNTS_CATEGORIES = "section_accounts_categories"
 private const val KEY_SECTION_FAVORITES = "section_favorites"
 private const val KEY_SECTION_BACKUP_DATA = "section_backup_data"
-private const val KEY_SECTION_WIZARDS_WATCH = "section_wizards_watch"
 private fun categoryGroupKey(parentId: String): String = "cat_group_$parentId"
 
 @Composable
@@ -146,7 +144,6 @@ fun SettingsScreen(
   onUpdateDmzAlertTime: (Int, Int) -> Unit = { _, _ -> },
   onDmzAlertPermissionDenied: (String) -> Unit = {},
   onSelectNavPillMode: (NavPillMode) -> Unit = {},
-  onOpenWizardWatch: () -> Unit = {},
 ) {
   val cs = MaterialTheme.colorScheme
   val tokens = CadenceTheme.tokens
@@ -367,51 +364,6 @@ fun SettingsScreen(
               onSelectTime = onUpdateDmzAlertTime,
               onPermissionDenied = onDmzAlertPermissionDenied,
             )
-          }
-        }
-
-        // The Watchtower
-        item(key = KEY_SECTION_WIZARDS_WATCH) {
-          Surface(
-            modifier = Modifier
-              .fillMaxWidth()
-              .clickable { onOpenWizardWatch() },
-            shape = tokens.cardShape,
-            color = tokens.cardColor,
-            border = tokens.cardBorder(),
-          ) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-              ) {
-                Icon(
-                  imageVector = Icons.Outlined.CellTower,
-                  contentDescription = null,
-                  tint = cs.primary,
-                  modifier = Modifier.size(20.dp)
-                )
-                Text(
-                  text = "The Watchtower",
-                  style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                  color = cs.onSurface
-                )
-              }
-              Text(
-                text = "›",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = tokens.textSecondary
-              )
-            }
           }
         }
 

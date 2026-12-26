@@ -492,6 +492,11 @@ fun RecurringWizardOverlay(
                   ),
                 )
               },
+              supportingText = if (itemType == DmzItemType.BNPL) {
+                { Text(stringResource(R.string.wizard_amount_bnpl_caption)) }
+              } else {
+                null
+              },
               prefix = { Text("$", color = tokens.textSecondary) },
               singleLine = true,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

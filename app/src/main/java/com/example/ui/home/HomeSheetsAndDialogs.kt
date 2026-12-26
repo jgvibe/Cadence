@@ -320,6 +320,7 @@ fun NoteEditorSheet(
         value = draftNote,
         onValueChange = { draftNote = it },
         placeholder = { Text(stringResource(R.string.sheet_note_hint), color = tokens.textTertiary) },
+        supportingText = { Text(stringResource(R.string.sheet_note_caption), color = tokens.textSecondary) },
         singleLine = false,
         maxLines = 3,
         keyboardOptions = KeyboardOptions(

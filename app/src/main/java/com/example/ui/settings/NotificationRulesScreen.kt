@@ -1083,7 +1083,8 @@ fun NotificationRulesScreen(
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .testTag("watchtower_history_search"),
                   singleLine = true,
-                  placeholder = { Text("Search app, title, body, or amount") },
+                  placeholder = { Text("Search") },
+                  supportingText = { Text("App, title, body, amount") },
                   leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                   trailingIcon = {
                     if (historySearchQuery.isNotEmpty()) {
@@ -2545,6 +2546,7 @@ private fun RuleBuilderScreen(
             val parsedInline = remember(inlineFilterInput) {
               NotificationRule.splitFilterPhrase(inlineFilterInput)
             }
+            Column(modifier = Modifier.fillMaxWidth()) {
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
@@ -2558,8 +2560,8 @@ private fun RuleBuilderScreen(
                   .testTag("builder_inline_filter_input"),
                 placeholder = {
                   Text(
-                    if (activeInlineMode == 0) "Match phrase(s), comma-separated…"
-                    else "Exclude phrase(s), comma-separated…"
+                    if (activeInlineMode == 0) "Match phrase"
+                    else "Exclude phrase"
                   )
                 },
                 singleLine = true,
@@ -2587,6 +2589,13 @@ private fun RuleBuilderScreen(
                   color = if (parsedInline.isNotEmpty()) colorScheme.primary else tokens.textSecondary
                 )
               }
+            }
+            Text(
+              text = "Comma-separated. Any one phrase can match.",
+              modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+              style = MaterialTheme.typography.bodySmall,
+              color = tokens.textSecondary,
+            )
             }
           }
 
@@ -2870,7 +2879,8 @@ private fun AppMultiSelectSheet(
         value = searchQuery,
         onValueChange = { searchQuery = it },
         modifier = Modifier.fillMaxWidth(),
-        placeholder = { Text("Search installed apps") },
+        placeholder = { Text("Search") },
+        supportingText = { Text("Installed apps") },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
         trailingIcon = {
           if (searchQuery.isNotEmpty()) {
@@ -3013,12 +3023,13 @@ private fun FilterEditorDialog(
           OutlinedTextField(
             value = textValue,
             onValueChange = { textValue = it },
-            label = {
+            placeholder = {
               Text(
-                if (mode == 0) "Phrase(s) to match (comma-separated)"
-                else "Phrase(s) to exclude (comma-separated)"
+                if (mode == 0) "Match phrase"
+                else "Exclude phrase"
               )
             },
+            supportingText = { Text("Comma-separated. Any one phrase can match.") },
             singleLine = true,
             modifier = Modifier
               .fillMaxWidth()
@@ -3385,7 +3396,8 @@ private fun RecentNotificationsSheet(
           .fillMaxWidth()
           .testTag("watchtower_wizard_history_search"),
         singleLine = true,
-        placeholder = { Text("Search app, title, body, or amount") },
+        placeholder = { Text("Search") },
+        supportingText = { Text("App, title, body, amount") },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
       )
       Text(

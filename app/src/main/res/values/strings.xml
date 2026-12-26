@@ -41,7 +41,8 @@
 
     <!-- Stage 3 History & Edit -->
     <string name="history_title">History</string>
-    <string name="history_search_hint">Search notes, categories, accounts, amount…</string>
+    <string name="history_search_hint">Search</string>
+    <string name="history_search_caption">Notes, categories, accounts, amount</string>
     <string name="history_filter_all">All</string>
     <string name="history_filter_account_prefix">Account: %1$s</string>
     <string name="history_filter_type_prefix">Type: %1$s</string>
@@ -98,7 +99,8 @@
     <!-- Sheets & Dialogs -->
     <string name="sheet_category_title">Select category</string>
     <string name="sheet_note_title">Add a note</string>
-    <string name="sheet_note_hint">What was this for?</string>
+    <string name="sheet_note_hint">Note</string>
+    <string name="sheet_note_caption">What was this for?</string>
     <string name="sheet_note_save">Save Note</string>
     <string name="sheet_note_clear">Clear</string>
     <string name="sheet_account_picker_title">Log entry to</string>
@@ -421,7 +423,8 @@
     <string name="wizard_step2_title_bill">Per-Bill Amount</string>
     <string name="wizard_step2_title_bnpl">Total &amp; Payments</string>
     <string name="wizard_amount_bill_label">Per-Bill Amount (CAD)</string>
-    <string name="wizard_amount_bnpl_label">Total payable (incl. any interest)</string>
+    <string name="wizard_amount_bnpl_label">Total payable</string>
+    <string name="wizard_amount_bnpl_caption">Include any interest</string>
     <string name="wizard_payments_label">Payments</string>
     <string name="wizard_has_interest">Has interest?</string>
     <string name="wizard_has_interest_sub">Flags plan with 🔥 Interest for payoff priority</string>

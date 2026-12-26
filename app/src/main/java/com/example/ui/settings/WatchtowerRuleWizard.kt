@@ -576,6 +576,7 @@ internal fun WatchtowerRuleWizardScreen(
                   }
                 }
 
+                Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                   modifier = Modifier.fillMaxWidth(),
                   verticalAlignment = Alignment.CenterVertically,
@@ -585,7 +586,7 @@ internal fun WatchtowerRuleWizardScreen(
                     value = customContainsInput,
                     onValueChange = { customContainsInput = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Add match phrase (or comma-separated)…") },
+                    placeholder = { Text("Match phrase") },
                     singleLine = true,
                     shape = tokens.chipShape,
                   )
@@ -606,6 +607,13 @@ internal fun WatchtowerRuleWizardScreen(
                   ) {
                     Icon(Icons.Filled.Add, contentDescription = "Add", modifier = Modifier.size(18.dp))
                   }
+                }
+                Text(
+                  text = "Comma-separated. Any one phrase can match.",
+                  modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = tokens.textSecondary,
+                )
                 }
               }
             }
@@ -699,6 +707,7 @@ internal fun WatchtowerRuleWizardScreen(
                       )
                     }
                 }
+                Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                   modifier = Modifier.fillMaxWidth(),
                   verticalAlignment = Alignment.CenterVertically,
@@ -708,7 +717,7 @@ internal fun WatchtowerRuleWizardScreen(
                     value = customExcludesInput,
                     onValueChange = { customExcludesInput = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Skip if text contains (comma-separated)…") },
+                    placeholder = { Text("Exclude phrase") },
                     singleLine = true,
                     shape = tokens.chipShape,
                   )
@@ -729,6 +738,13 @@ internal fun WatchtowerRuleWizardScreen(
                   ) {
                     Icon(Icons.Filled.Add, contentDescription = "Add exclusion", modifier = Modifier.size(18.dp))
                   }
+                }
+                Text(
+                  text = "Comma-separated. Any one phrase can match.",
+                  modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = tokens.textSecondary,
+                )
                 }
               }
             }

@@ -350,6 +350,13 @@ fun HistoryScreen(
                   overflow = TextOverflow.Ellipsis,
                 )
               },
+              supportingText = {
+                Text(
+                  text = stringResource(R.string.history_search_caption),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = tokens.textSecondary,
+                )
+              },
               leadingIcon = {
                 Icon(
                   imageVector = Icons.Outlined.Search,
